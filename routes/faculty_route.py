@@ -9,7 +9,7 @@ router = APIRouter()
 faculty_controller = FacultyAIController()
 auto_correction_controller = AutoCorrectionController()
 
-# --- Schemas (Updated with SCERT AP CCE/CBA, Syllabus-Aligned Competitive Prep & Performance Report Modes) ---
+# --- Schemas ---
 class TranslationRequest(BaseModel):
     text: str
     target_language: str
@@ -83,7 +83,9 @@ class CompetitiveContentRequest(BaseModel):
     exam_type: str
     class_level: str
     subject: str
-    topic: str
+    topic: Optional[str] = ""        # Backward-compatible single topic
+    topics: List[str] = []           # Optional multi-topic list for single-call generation
+    num_questions: int = 0           # Optional question count (e.g., 10, 25, 50; defaults to 5 when 0)
     content_type: str                # 'Quiz' or 'Study Material'
     syllabus: str = "CBSE"           # "CBSE" | "SCERT AP" | "State"
     user_email: str
@@ -104,7 +106,7 @@ class AcademicPlannerRequest(BaseModel):
 # --- Endpoints ---
 
 @router.post("/translate")
-async def translate_script(req: TranslationRequest):
+def translate_script(req: TranslationRequest):
     try:
         translated = faculty_controller.translate_text(req.text, req.target_language, req.user_email, req.client_name)
         return {"status": "success", "translated_text": translated}
@@ -112,7 +114,7 @@ async def translate_script(req: TranslationRequest):
         raise HTTPException(status_code=500, detail=str(e))
 
 @router.post("/text-to-voice")
-async def text_to_voice(req: TTSRequest):
+def text_to_voice(req: TTSRequest):
     try:
         return {"status": "success", "audio_base64": faculty_controller.generate_speech(req.text, req.language)}
     except Exception as e:
@@ -147,7 +149,7 @@ async def audio_translator(
         raise HTTPException(status_code=500, detail=str(e))
 
 @router.post("/generate-material")
-async def generate_material(req: MaterialRequest):
+def generate_material(req: MaterialRequest):
     try:
         material_str = faculty_controller.generate_teaching_material(
             topic=req.topic, 
@@ -170,7 +172,7 @@ async def generate_material(req: MaterialRequest):
         raise HTTPException(status_code=500, detail=str(e))
 
 @router.post("/generate-exam")
-async def generate_exam(req: QuestionPaperRequest):
+def generate_exam(req: QuestionPaperRequest):
     try:
         exam_str = faculty_controller.generate_question_paper(
             topic=req.topic or "",
@@ -191,7 +193,7 @@ async def generate_exam(req: QuestionPaperRequest):
         raise HTTPException(status_code=500, detail=str(e))
 
 @router.post("/auto-correct")
-async def auto_correct(req: AutoCorrectRequest):
+def auto_correct(req: AutoCorrectRequest):
     try:
         feedback_str = faculty_controller.auto_correct_answer(req.question, req.student_answer, req.rubric, req.user_email, req.client_name)
         return {"status": "success", "grading_feedback": json.loads(feedback_str)}
@@ -246,7 +248,7 @@ async def scan_and_evaluate_answer_sheet(
         raise HTTPException(status_code=500, detail=str(e))
 
 @router.post("/alerts")
-async def generate_alert(req: AlertRequest):
+def generate_alert(req: AlertRequest):
     try:
         alert = faculty_controller.generate_teacher_alert(req.alert_type, req.details, req.user_email, req.client_name)
         return {"status": "success", "alert_message": alert}
@@ -254,7 +256,7 @@ async def generate_alert(req: AlertRequest):
         raise HTTPException(status_code=500, detail=str(e))
 
 @router.post("/assess")
-async def evaluate_performance(req: AssessmentRequest):
+def evaluate_performance(req: AssessmentRequest):
     try:
         assessment_str = faculty_controller.evaluate_performance(
             performance_data=req.performance_data,
@@ -268,7 +270,7 @@ async def evaluate_performance(req: AssessmentRequest):
         raise HTTPException(status_code=500, detail=str(e))
 
 @router.post("/competitive/structure")
-async def get_competitive_structure(req: CompetitiveStructureRequest):
+def get_competitive_structure(req: CompetitiveStructureRequest):
     try:
         structure_str = faculty_controller.get_competitive_exam_structure(
             exam_type=req.exam_type,
@@ -282,24 +284,26 @@ async def get_competitive_structure(req: CompetitiveStructureRequest):
         raise HTTPException(status_code=500, detail=str(e))
 
 @router.post("/competitive/generate")
-async def generate_competitive_content(req: CompetitiveContentRequest):
+def generate_competitive_content(req: CompetitiveContentRequest):
     try:
         content_str = faculty_controller.generate_competitive_content(
             exam_type=req.exam_type,
             class_level=req.class_level,
             subject=req.subject,
-            topic=req.topic,
+            topic=req.topic or "",
             content_type=req.content_type,
             user_email=req.user_email,
             client_name=req.client_name,
-            syllabus=req.syllabus
+            syllabus=req.syllabus,
+            topics=req.topics,
+            num_questions=req.num_questions
         )
         return {"status": "success", "competitive_content": json.loads(content_str)}
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 
 @router.post("/academic-planner")
-async def generate_academic_subject_planner(req: AcademicPlannerRequest):
+def generate_academic_subject_planner(req: AcademicPlannerRequest):
     try:
         planner_data = faculty_controller.generate_academic_planner(
             grade_level=req.grade_level,
@@ -316,4 +320,3 @@ async def generate_academic_subject_planner(req: AcademicPlannerRequest):
         return {"status": "success", "academic_planner": planner_data}
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
-    

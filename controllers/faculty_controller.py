@@ -1075,8 +1075,8 @@ Sign. of the Teacher                                        Sign. of the Dean.
         You are an expert curriculum designer for Indian competitive exams aligned with school syllabi.
         A student in Class {class_level} under the {board_label} syllabus wants foundation preparation for the '{exam_type}' exam.
         List the relevant subjects for this exam and, for each subject, provide foundational topics that match BOTH:
-        1. The Class {class_level} cognitive level and curriculum scope, AND
-        2. The {board_label} syllabus textbook/chapter coverage for Class {class_level}.
+1. The Class {class_level} cognitive level and curriculum scope, AND
+2. The {board_label} syllabus textbook/chapter coverage for Class {class_level}.
         Do NOT include topics from higher classes or unrelated boards.
 
         Return ONLY valid JSON format. Do not use markdown blocks.
@@ -1090,74 +1090,111 @@ Sign. of the Teacher                                        Sign. of the Dean.
         finally:
             db.close()
 
-        return response.text.replace("```json", "").replace("```", "").strip()
+        cleaned = response.text.replace("```json", "").replace("```", "").strip()
+        start = cleaned.find("{")
+        end = cleaned.rfind("}")
+        if start != -1 and end != -1 and end > start:
+            cleaned = cleaned[start : end + 1]
+        return cleaned
 
     def generate_competitive_content(
         self,
         exam_type: str,
         class_level: str,
         subject: str,
-        topic: str,
-        content_type: str,
-        user_email: str,
+        topic: str = "",
+        content_type: str = "Quiz",
+        user_email: str = "",
         client_name: str = "SSS",
-        syllabus: str = "CBSE"
+        syllabus: str = "CBSE",
+        topics: Optional[List[str]] = None,
+        num_questions: int = 0
     ):
         board_label = syllabus.strip() if syllabus and syllabus.strip() else "CBSE"
         clean_client = client_name.strip() if client_name and client_name.strip() else "SSS"
 
-        prompt = f"""
-        Act as an expert coaching instructor for the {exam_type} exam in India.
-        Create '{content_type}' for a student in Class {class_level} following the {board_label} syllabus, focusing on the subject '{subject}' and the topic '{topic}'.
-        Strict rules:
-        - Calibrate concepts, terminology, and question depth specifically to Class {class_level} foundation level.
-        - Align strictly with the {board_label} syllabus standards and textbook scope for Class {class_level} {subject}.
-        - Do NOT introduce out-of-syllabus or higher-grade concepts beyond Class {class_level} {board_label}.
+        # Normalize single `topic` and/or list `topics`
+        covered_topics = [t.strip() for t in (topics or []) if isinstance(t, str) and t.strip()]
+        if not covered_topics and topic and topic.strip():
+            covered_topics = [topic.strip()]
+        if not covered_topics:
+            covered_topics = ["General Foundation"]
 
-        Return ONLY valid JSON format. Do not use markdown blocks.
-        """
+        topics_display = ", ".join(covered_topics)
+        target_count = int(num_questions) if int(num_questions or 0) > 0 else 5
+        target_count = max(1, min(target_count, 50))
 
-        if content_type.lower() == "quiz":
-            prompt += f"""
-            Schema: {{"exam": "{exam_type}", "class": "{class_level}", "syllabus": "{board_label}", "topic": "{topic}", "questions": [{{"question": "...", "options": ["A) ...", "B) ...", "C) ...", "D) ..."], "correct_answer": "...", "explanation": "..."}}]}}
+        is_quiz = content_type.strip().lower() == "quiz"
+
+        if is_quiz:
+            # Build exact skeleton slots distributed evenly across covered_topics so the model never truncates
+            skeleton = []
+            for idx in range(target_count):
+                assigned_topic = covered_topics[idx % len(covered_topics)]
+                skeleton.append({
+                    "q_num": idx + 1,
+                    "topic": assigned_topic,
+                    "question": "[FILL_IN_QUESTION]",
+                    "options": ["A) ...", "B) ...", "C) ...", "D) ..."],
+                    "correct_answer": "[FILL_IN_ANSWER]",
+                    "explanation": "[FILL_IN_CONCISE_EXPLANATION]"
+                })
+
+            prompt = f"""
+            Act as an expert coaching instructor for the {exam_type} exam in India.
+            Create a {target_count}-question competitive foundation quiz for Class {class_level} ({board_label} syllabus), Subject: '{subject}', covering ONLY these topics: {json.dumps(covered_topics)}.
+
+            Strict rules:
+- Calibrate concepts, terminology, and question depth specifically to Class {class_level} foundation level.
+- Align strictly with the {board_label} syllabus standards and textbook scope for Class {class_level} {subject}.
+- Do NOT introduce out-of-syllabus or higher-grade concepts beyond Class {class_level} {board_label}.
+- Generate ALL {target_count} questions in a single JSON response. Replace every "[FILL_IN_...]" placeholder with a unique, high-quality MCQ matching its assigned "topic".
+- Keep explanations crisp (1-2 sentences) so all {target_count} questions fit cleanly without truncation.
+- Return ONLY valid JSON. Do not use markdown blocks.
+
+            {{
+                "exam": "{exam_type}",
+                "class": "{class_level}",
+                "syllabus": "{board_label}",
+                "subject": "{subject}",
+                "topic": "{topics_display}",
+                "topics": {json.dumps(covered_topics)},
+                "total_questions": {target_count},
+                "questions": {json.dumps(skeleton, indent=2)}
+            }}
             """
         else:
-            prompt += f"""
-            Schema: {{"exam": "{exam_type}", "class": "{class_level}", "syllabus": "{board_label}", "topic": "{topic}", "core_concepts": ["...", "..."], "detailed_notes": "...", "important_formulas_or_facts": ["...", "..."]}}
+            prompt = f"""
+            Act as an expert coaching instructor for the {exam_type} exam in India.
+            Create '{content_type}' for a student in Class {class_level} following the {board_label} syllabus, focusing on the subject '{subject}' and the topic(s): {json.dumps(covered_topics)}.
+            Strict rules:
+- Calibrate concepts, terminology, and depth specifically to Class {class_level} foundation level.
+- Align strictly with the {board_label} syllabus standards and textbook scope for Class {class_level} {subject}.
+- Cover all listed topics: {topics_display}.
+- Do NOT introduce out-of-syllabus or higher-grade concepts beyond Class {class_level} {board_label}.
+
+            Return ONLY valid JSON format. Do not use markdown blocks.
+            Schema: {{"exam": "{exam_type}", "class": "{class_level}", "syllabus": "{board_label}", "subject": "{subject}", "topic": "{topics_display}", "topics": {json.dumps(covered_topics)}, "core_concepts": ["...", "..."], "detailed_notes": "...", "important_formulas_or_facts": ["...", "..."]}}
             """
 
         response = client.models.generate_content(model=model_name, contents=prompt)
 
         db = SessionLocal()
         try:
-            log_gemini_usage(db, response, clean_client, user_email, "Faculty Dashboard", f"Generate Competitive {content_type}")
+            log_gemini_usage(
+                db,
+                response,
+                clean_client,
+                user_email,
+                "Faculty Dashboard",
+                f"Generate Competitive {content_type} ({target_count}Q)" if is_quiz else f"Generate Competitive {content_type}"
+            )
         finally:
             db.close()
 
-        return response.text.replace("```json", "").replace("```", "").strip()
-        prompt = f"""
-        Act as an expert coaching instructor for the {exam_type} exam in India.
-        Create '{content_type}' for a student in Class {class_level} focusing on the subject '{subject}' and the topic '{topic}'.
-        Since the student is in Class {class_level}, ensure the difficulty is at a 'Foundation' level—building core concepts that will help them later in their actual {exam_type} exam.
-
-        Return ONLY valid JSON format. Do not use markdown blocks.
-        """
-
-        if content_type.lower() == "quiz":
-            prompt += f"""
-            Schema: {{"exam": "{exam_type}", "topic": "{topic}", "questions": [{{"question": "...", "options": ["A) ...", "B) ...", "C) ...", "D) ..."], "correct_answer": "...", "explanation": "..."}}]}}
-            """
-        else:
-            prompt += f"""
-            Schema: {{"exam": "{exam_type}", "topic": "{topic}", "core_concepts": ["...", "..."], "detailed_notes": "...", "important_formulas_or_facts": ["...", "..."]}}
-            """
-
-        response = client.models.generate_content(model=model_name, contents=prompt)
-
-        db = SessionLocal()
-        try:
-            log_gemini_usage(db, response, client_name, user_email, "Faculty Dashboard", f"Generate Competitive {content_type}")
-        finally:
-            db.close()
-
-        return response.text.replace("```json", "").replace("```", "").strip()
+        cleaned = response.text.replace("```json", "").replace("```", "").strip()
+        start = cleaned.find("{")
+        end = cleaned.rfind("}")
+        if start != -1 and end != -1 and end > start:
+            cleaned = cleaned[start : end + 1]
+        return cleaned

@@ -17,8 +17,15 @@ if not all([DB_USER, DB_PASSWORD, DB_HOST, DB_NAME]):
 # Construct the PostgreSQL connection string
 SQLALCHEMY_DATABASE_URL = f"postgresql://{DB_USER}:{DB_PASSWORD}@{DB_HOST}:{DB_PORT}/{DB_NAME}"
 
-# Create the database engine
-engine = create_engine(SQLALCHEMY_DATABASE_URL)
+# Create the database engine with expanded pool settings for concurrent AI requests
+engine = create_engine(
+    SQLALCHEMY_DATABASE_URL,
+    pool_size=15,
+    max_overflow=25,
+    pool_timeout=30,
+    pool_pre_ping=True,
+    pool_recycle=1800,
+)
 
 # If DEFAULT_TENANT_ID is configured in .env, apply it per checkout so stamp_tenant_id() / RLS sees it
 if DEFAULT_TENANT_ID:
