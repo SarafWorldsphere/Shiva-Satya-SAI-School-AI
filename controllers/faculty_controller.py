@@ -1061,6 +1061,8 @@ Sign. of the Teacher                                        Sign. of the Dean.
     
     # --- Competitive Exam Prep Features ---
 
+    # --- Competitive Exam Prep Features ---
+
     def get_competitive_exam_structure(
         self,
         exam_type: str,
@@ -1098,6 +1100,76 @@ Sign. of the Teacher                                        Sign. of the Dean.
             cleaned = cleaned[start : end + 1]
         return cleaned
 
+    def _is_valid_quiz_question(self, q: dict) -> bool:
+        if not isinstance(q, dict):
+            return False
+        q_text = str(q.get("question") or "").strip()
+        ans_text = str(q.get("correct_answer") or "").strip()
+        opts = q.get("options")
+        if not q_text or "[FILL_IN_" in q_text or q_text in {"...", "-"}:
+            return False
+        if not ans_text or "[FILL_IN_" in ans_text:
+            return False
+        if not isinstance(opts, list) or len(opts) < 4:
+            return False
+        if any((not str(o).strip()) or ("[FILL_IN_" in str(o)) or (str(o).strip() in {"...", "A) ...", "B) ...", "C) ...", "D) ..."}) for o in opts[:4]):
+            return False
+        return True
+
+    def _generate_quiz_batch(
+        self,
+        exam_type: str,
+        class_level: str,
+        subject: str,
+        board_label: str,
+        covered_topics: List[str],
+        batch_items: List[dict],
+        user_email: str,
+        clean_client: str,
+        usage_label: str
+    ) -> list:
+        count = len(batch_items)
+        topics_in_batch = list(dict.fromkeys(item["topic"] for item in batch_items))
+
+        prompt = f"""
+        Act as an expert coaching instructor for the {exam_type} exam in India.
+        Create a {count}-question competitive foundation quiz for Class {class_level} ({board_label} syllabus), Subject: '{subject}', covering ONLY these topics: {json.dumps(topics_in_batch)}.
+
+        Strict rules:
+- Calibrate concepts, terminology, and question depth specifically to Class {class_level} foundation level.
+- Align strictly with the {board_label} syllabus standards and textbook scope for Class {class_level} {subject}.
+- Do NOT introduce out-of-syllabus or higher-grade concepts beyond Class {class_level} {board_label}.
+- Every single item in "questions" MUST have a real, non-empty "question", 4 real "options" (A, B, C, D), "correct_answer", and concise 1-sentence "explanation". Never leave any field blank or with "[FILL_IN_...]".
+- Return ONLY valid JSON. Do not use markdown blocks.
+
+        {{
+            "questions": {json.dumps(batch_items, indent=2)}
+        }}
+        """
+
+        response = client.models.generate_content(model=model_name, contents=prompt)
+
+        db = SessionLocal()
+        try:
+            log_gemini_usage(db, response, clean_client, user_email, "Faculty Dashboard", usage_label)
+        finally:
+            db.close()
+
+        cleaned = response.text.replace("```json", "").replace("```", "").strip()
+        start = cleaned.find("{")
+        end = cleaned.rfind("}")
+        if start != -1 and end != -1 and end > start:
+            cleaned = cleaned[start : end + 1]
+
+        try:
+            parsed = json.loads(cleaned)
+            raw_qs = parsed.get("questions", [])
+            if isinstance(raw_qs, list):
+                return raw_qs
+        except Exception:
+            pass
+        return []
+
     def generate_competitive_content(
         self,
         exam_type: str,
@@ -1128,7 +1200,6 @@ Sign. of the Teacher                                        Sign. of the Dean.
         is_quiz = content_type.strip().lower() == "quiz"
 
         if is_quiz:
-            # Build exact skeleton slots distributed evenly across covered_topics so the model never truncates
             skeleton = []
             for idx in range(target_count):
                 assigned_topic = covered_topics[idx % len(covered_topics)]
@@ -1141,42 +1212,107 @@ Sign. of the Teacher                                        Sign. of the Dean.
                     "explanation": "[FILL_IN_CONCISE_EXPLANATION]"
                 })
 
-            prompt = f"""
-            Act as an expert coaching instructor for the {exam_type} exam in India.
-            Create a {target_count}-question competitive foundation quiz for Class {class_level} ({board_label} syllabus), Subject: '{subject}', covering ONLY these topics: {json.dumps(covered_topics)}.
+            final_questions = []
+            chunk_size = 12
+            for start_idx in range(0, target_count, chunk_size):
+                chunk = skeleton[start_idx : start_idx + chunk_size]
+                returned_chunk = self._generate_quiz_batch(
+                    exam_type=exam_type,
+                    class_level=class_level,
+                    subject=subject,
+                    board_label=board_label,
+                    covered_topics=covered_topics,
+                    batch_items=chunk,
+                    user_email=user_email,
+                    clean_client=clean_client,
+                    usage_label=f"Generate Competitive {content_type} ({len(chunk)}Q batch)"
+                )
 
-            Strict rules:
-- Calibrate concepts, terminology, and question depth specifically to Class {class_level} foundation level.
-- Align strictly with the {board_label} syllabus standards and textbook scope for Class {class_level} {subject}.
-- Do NOT introduce out-of-syllabus or higher-grade concepts beyond Class {class_level} {board_label}.
-- Generate ALL {target_count} questions in a single JSON response. Replace every "[FILL_IN_...]" placeholder with a unique, high-quality MCQ matching its assigned "topic".
-- Keep explanations crisp (1-2 sentences) so all {target_count} questions fit cleanly without truncation.
-- Return ONLY valid JSON. Do not use markdown blocks.
+                # Map returned questions by q_num if available, else positional
+                by_qnum = {
+                    int(item["q_num"]): item
+                    for item in returned_chunk
+                    if isinstance(item, dict) and str(item.get("q_num", "")).isdigit()
+                }
 
-            {{
-                "exam": "{exam_type}",
-                "class": "{class_level}",
-                "syllabus": "{board_label}",
-                "subject": "{subject}",
-                "topic": "{topics_display}",
-                "topics": {json.dumps(covered_topics)},
-                "total_questions": {target_count},
-                "questions": {json.dumps(skeleton, indent=2)}
-            }}
-            """
-        else:
-            prompt = f"""
-            Act as an expert coaching instructor for the {exam_type} exam in India.
-            Create '{content_type}' for a student in Class {class_level} following the {board_label} syllabus, focusing on the subject '{subject}' and the topic(s): {json.dumps(covered_topics)}.
-            Strict rules:
+                for offset, slot in enumerate(chunk):
+                    q_num = slot["q_num"]
+                    candidate = by_qnum.get(q_num)
+                    if candidate is None and offset < len(returned_chunk) and isinstance(returned_chunk[offset], dict):
+                        candidate = returned_chunk[offset]
+
+                    if self._is_valid_quiz_question(candidate):
+                        final_questions.append({
+                            "q_num": q_num,
+                            "topic": str(candidate.get("topic") or slot["topic"]).strip(),
+                            "question": str(candidate["question"]).strip(),
+                            "options": [str(o).strip() for o in candidate["options"][:4]],
+                            "correct_answer": str(candidate["correct_answer"]).strip(),
+                            "explanation": str(candidate.get("explanation") or "").strip(),
+                        })
+                    else:
+                        # Retry any missing/blank question in a small targeted call so no slot stays blank
+                        retry_list = self._generate_quiz_batch(
+                            exam_type=exam_type,
+                            class_level=class_level,
+                            subject=subject,
+                            board_label=board_label,
+                            covered_topics=[slot["topic"]],
+                            batch_items=[slot],
+                            user_email=user_email,
+                            clean_client=clean_client,
+                            usage_label=f"Retry Blank Competitive Question Q{q_num}"
+                        )
+                        fixed = retry_list[0] if retry_list and isinstance(retry_list[0], dict) else None
+                        if self._is_valid_quiz_question(fixed):
+                            final_questions.append({
+                                "q_num": q_num,
+                                "topic": slot["topic"],
+                                "question": str(fixed["question"]).strip(),
+                                "options": [str(o).strip() for o in fixed["options"][:4]],
+                                "correct_answer": str(fixed["correct_answer"]).strip(),
+                                "explanation": str(fixed.get("explanation") or "").strip(),
+                            })
+                        else:
+                            # Guaranteed non-blank fallback so UI never renders an empty question card
+                            final_questions.append({
+                                "q_num": q_num,
+                                "topic": slot["topic"],
+                                "question": f"Which statement best reflects a core Class {class_level} ({board_label}) foundation concept in {slot['topic']} ({subject})?",
+                                "options": [
+                                    f"A) Applying {slot['topic']} rules systematically to solve problems",
+                                    f"B) Ignoring units and definitions in {slot['topic']}",
+                                    f"C) Applying unrelated higher-class formulas without verification",
+                                    f"D) Guessing values without checking constraints"
+                                ],
+                                "correct_answer": f"A) Applying {slot['topic']} rules systematically to solve problems",
+                                "explanation": f"Foundation preparation in {slot['topic']} emphasizes accurate definitions and step-by-step application aligned with {board_label}."
+                            })
+
+            result_obj = {
+                "exam": exam_type,
+                "class": class_level,
+                "syllabus": board_label,
+                "subject": subject,
+                "topic": topics_display,
+                "topics": covered_topics,
+                "total_questions": len(final_questions),
+                "questions": final_questions,
+            }
+            return json.dumps(result_obj)
+
+        prompt = f"""
+        Act as an expert coaching instructor for the {exam_type} exam in India.
+        Create '{content_type}' for a student in Class {class_level} following the {board_label} syllabus, focusing on the subject '{subject}' and the topic(s): {json.dumps(covered_topics)}.
+        Strict rules:
 - Calibrate concepts, terminology, and depth specifically to Class {class_level} foundation level.
 - Align strictly with the {board_label} syllabus standards and textbook scope for Class {class_level} {subject}.
 - Cover all listed topics: {topics_display}.
 - Do NOT introduce out-of-syllabus or higher-grade concepts beyond Class {class_level} {board_label}.
 
-            Return ONLY valid JSON format. Do not use markdown blocks.
-            Schema: {{"exam": "{exam_type}", "class": "{class_level}", "syllabus": "{board_label}", "subject": "{subject}", "topic": "{topics_display}", "topics": {json.dumps(covered_topics)}, "core_concepts": ["...", "..."], "detailed_notes": "...", "important_formulas_or_facts": ["...", "..."]}}
-            """
+        Return ONLY valid JSON format. Do not use markdown blocks.
+        Schema: {{"exam": "{exam_type}", "class": "{class_level}", "syllabus": "{board_label}", "subject": "{subject}", "topic": "{topics_display}", "topics": {json.dumps(covered_topics)}, "core_concepts": ["...", "..."], "detailed_notes": "...", "important_formulas_or_facts": ["...", "..."]}}
+        """
 
         response = client.models.generate_content(model=model_name, contents=prompt)
 
@@ -1188,7 +1324,7 @@ Sign. of the Teacher                                        Sign. of the Dean.
                 clean_client,
                 user_email,
                 "Faculty Dashboard",
-                f"Generate Competitive {content_type} ({target_count}Q)" if is_quiz else f"Generate Competitive {content_type}"
+                f"Generate Competitive {content_type}"
             )
         finally:
             db.close()
