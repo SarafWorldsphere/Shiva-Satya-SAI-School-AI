@@ -289,6 +289,26 @@ class FacultyAIController:
     # --- Core Faculty Specific AI Methods ---
     # lesson planner
 
+    def _strip_latex_dollars(self, text: str) -> str:
+        """Removes LaTeX $ delimiters and common LaTeX tokens from plain-text lesson plans."""
+        if not text:
+            return text
+        cleaned = text.replace("$", "")
+        cleaned = re.sub(r"\\text\{([^}]*)\}", r"\1", cleaned)
+        replacements = {
+            r"\times": "x",
+            r"\cdot": "·",
+            r"\implies": "->",
+            r"\Rightarrow": "->",
+            r"\rightarrow": "->",
+            r"\leq": "<=",
+            r"\geq": ">=",
+            r"\neq": "!=",
+        }
+        for old, new in replacements.items():
+            cleaned = cleaned.replace(old, new)
+        return cleaned.strip()
+
     def generate_teaching_material(
         self,
         topic: str,
@@ -321,7 +341,8 @@ CRITICAL INSTRUCTIONS:
 1. Act like a real teacher planning a detailed, practical lesson aligned with {board_label} pedagogical guidelines. NO generic filler. Write exact teaching strategies, specific real-world examples, and precise questions you will ask.
 2. Focus strictly on the single current topic "{topic}". Do not drift into unrelated chapters or untaught topics.
 3. Format the output EXACTLY matching the structure below. Do not add any extra headings, JSON, or markdown code blocks.
-4. Fill in the bracketed areas with deep, faculty-level detail.
+4. NEVER use dollar signs ($) or LaTeX syntax (such as $...$, \\times, \\implies, or \\text{{...}}). Write math expressions in plain text (for example: 10a + b, AB x 3 = CAB, 73 - 37 = 36, ->).
+5. Fill in the bracketed areas with deep, faculty-level detail.
 
 {teacher_name}
 LESSON PLAN
@@ -374,8 +395,9 @@ Sign. of the Teacher                                        Sign. of the Dean.
         finally:
             db.close()
 
-        return response.text.replace("```text", "").replace("```", "").strip()
-
+        raw_material = response.text.replace("```text", "").replace("```", "").strip()
+        return self._strip_latex_dollars(raw_material)
+   
     # --- ACADEMIC SUBJECT PLANNER (CLASS 1 TO 12 - 4 EXAM MILESTONE GRID) ---
 
     def generate_academic_planner(
