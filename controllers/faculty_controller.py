@@ -1647,6 +1647,7 @@ Sign. of the Teacher                                        Sign. of the Dean.
             pass
         return []
 
+    
     def generate_competitive_content(
         self,
         exam_type: str,
@@ -1692,7 +1693,7 @@ Sign. of the Teacher                                        Sign. of the Dean.
                     "explanation": "[FILL_IN_CONCISE_EXPLANATION]"
                 })
 
-            chunk_size = 20
+            chunk_size = 10
             chunks = [skeleton[i : i + chunk_size] for i in range(0, target_count, chunk_size)]
 
             def _run_batch(chunk):
@@ -1710,7 +1711,7 @@ Sign. of the Teacher                                        Sign. of the Dean.
                 )
 
             batch_results = []
-            wave_size = 6
+            wave_size = 3
             for wave_start in range(0, len(chunks), wave_size):
                 wave_chunks = chunks[wave_start : wave_start + wave_size]
                 with ThreadPoolExecutor(max_workers=len(wave_chunks)) as pool:
