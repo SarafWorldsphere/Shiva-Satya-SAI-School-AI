@@ -27,7 +27,7 @@ class MaterialRequest(BaseModel):
     grade_level: str
     user_email: str
     client_name: str = "SSS"
-    syllabus: str = "CBSE"  # "State" | "CBSE" | "SCERT AP"
+    syllabus: str = "CBSE"           # "State" | "CBSE" | "SCERT AP"
     textbook_content: str = ""
     teacher_name: str = "Not specified"
     designation: str = "Teacher"
@@ -37,6 +37,7 @@ class MaterialRequest(BaseModel):
     date_of_commencement: str = "Not specified"
     expected_completion: str = "Not specified"
     actual_completion: str = "Not specified"
+    language: str = "English"        # e.g., "English", "Telugu", "Hindi"
 
 class QuestionPaperRequest(BaseModel):
     topics: List[str] = []           # Covered topics list e.g. ["A Square and A Cube", ...]
@@ -48,7 +49,8 @@ class QuestionPaperRequest(BaseModel):
     total_marks: int = 50
     assessment_type: str = ""        # e.g., "FA1", "FA2", "SA1", "FA3", "FA4", "SA2", "SLIP_TEST"
     grade_level: str = ""            # e.g., "Class 7", "Class 8"
-    subject: str = ""                # e.g., "Physical Science", "Biological Science", "General Science"
+    subject: str = ""                # e.g., "Physical Science", "Biological Science", "General Science", "English", "Telugu"
+    language: str = "English"        # e.g., "English", "Telugu", "Hindi"
     user_email: str
     client_name: str = "SSS"
 
@@ -88,6 +90,7 @@ class CompetitiveContentRequest(BaseModel):
     num_questions: int = 0           # Optional question count (e.g., 10, 25, 50; defaults to 5 when 0)
     content_type: str                # 'Quiz' or 'Study Material'
     syllabus: str = "CBSE"           # "CBSE" | "SCERT AP" | "State"
+    language: str = "English"        # e.g., "English", "Telugu", "Hindi"
     user_email: str
     client_name: str = "SSS"
 
@@ -165,7 +168,8 @@ def generate_material(req: MaterialRequest):
             no_of_periods=req.no_of_periods,
             date_of_commencement=req.date_of_commencement,
             expected_completion=req.expected_completion,
-            actual_completion=req.actual_completion
+            actual_completion=req.actual_completion,
+            language=req.language
         )
         return {"status": "success", "teaching_material": material_str}
     except Exception as e:
@@ -186,7 +190,8 @@ def generate_exam(req: QuestionPaperRequest):
             syllabus=req.syllabus,
             assessment_type=req.assessment_type,
             grade_level=req.grade_level,
-            subject=req.subject
+            subject=req.subject,
+            language=req.language
         )
         return {"status": "success", "question_paper": json.loads(exam_str)}
     except Exception as e:
@@ -296,7 +301,8 @@ def generate_competitive_content(req: CompetitiveContentRequest):
             client_name=req.client_name,
             syllabus=req.syllabus,
             topics=req.topics,
-            num_questions=req.num_questions
+            num_questions=req.num_questions,
+            language=req.language
         )
         return {"status": "success", "competitive_content": json.loads(content_str)}
     except Exception as e:

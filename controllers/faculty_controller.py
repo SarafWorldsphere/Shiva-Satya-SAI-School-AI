@@ -325,13 +325,20 @@ class FacultyAIController:
         no_of_periods: str = "Not specified",
         date_of_commencement: str = "Not specified",
         expected_completion: str = "Not specified",
-        actual_completion: str = "Not specified"
+        actual_completion: str = "Not specified",
+        language: str = "English"
     ):
         board_label = syllabus.strip() if syllabus and syllabus.strip() else "CBSE"
+        lang_label = language.strip() if language and language.strip() else "English"
         content_block = (
             f'You MUST base your entire lesson plan STRICTLY on the following textbook content:\n"""\n{textbook_content}\n"""'
             if textbook_content and textbook_content.strip()
             else f'Align strictly with the official {board_label} curriculum standards and textbook scope for Class {grade_level} {subject}.'
+        )
+        lang_instruction = (
+            f"6. Write ALL lesson plan content (objectives, outcomes, methodology, TLM, activities, assessment, homework) in {lang_label} using native script where applicable while keeping the required section labels clear."
+            if lang_label.lower() != "english"
+            else "6. Write the lesson plan in clear English."
         )
 
         prompt = f"""
@@ -344,6 +351,7 @@ CRITICAL INSTRUCTIONS:
 3. Format the output EXACTLY matching the structure below. Do not add any extra headings, JSON, or markdown code blocks.
 4. NEVER use dollar signs ($) or LaTeX syntax (such as $...$, \\times, \\implies, or \\text{{...}}). Write math expressions in plain text (for example: 10a + b, AB x 3 = CAB, 73 - 37 = 36, ->).
 5. Fill in the bracketed areas with deep, faculty-level detail.
+{lang_instruction}
 
 {teacher_name}
 LESSON PLAN
@@ -398,7 +406,7 @@ Sign. of the Teacher                                        Sign. of the Dean.
 
         raw_material = response.text.replace("```text", "").replace("```", "").strip()
         return self._strip_latex_dollars(raw_material)
-   
+
     # --- ACADEMIC SUBJECT PLANNER (CLASS 1 TO 12 - 4 EXAM MILESTONE GRID) ---
 
     def generate_academic_planner(
@@ -554,6 +562,90 @@ Sign. of the Teacher                                        Sign. of the Dean.
         return json.loads(cleaned)
 
     # --- BULLETPROOF QUESTION PAPER GENERATOR (SKELETON INJECTION + COVERED TOPICS + SCERT AP CCE/CBA) ---
+    def _is_valid_exam_question(self, q: dict) -> bool:
+        if not isinstance(q, dict):
+            return False
+        q_text = str(q.get("question") or "").strip()
+        if not q_text or "[FILL_IN_" in q_text or q_text in {"...", "-"}:
+            return False
+        q_type = str(q.get("type") or "").strip().lower()
+        if q_type == "mcq":
+            opts = q.get("options")
+            ans = str(q.get("answer") or q.get("expected_answer") or "").strip()
+            if not isinstance(opts, list) or len(opts) < 4:
+                return False
+            if any((not str(o).strip()) or ("[FILL_IN_" in str(o)) for o in opts[:4]):
+                return False
+            if not ans or "[FILL_IN_" in ans:
+                return False
+        elif q_type == "true_false":
+            ans = str(q.get("answer") or q.get("expected_answer") or "").strip()
+            if not ans or "[FILL_IN_" in ans:
+                return False
+        else:
+            ans = str(q.get("expected_answer") or q.get("answer") or "").strip()
+            if not ans or "[FILL_IN_" in ans:
+                return False
+        return True
+
+    def _generate_exam_batch(
+        self,
+        board_label: str,
+        lang_label: str,
+        subject_label: str,
+        difficulty: str,
+        topics_display: str,
+        covered_topics: List[str],
+        scoping_instruction: str,
+        extra_metadata_block: str,
+        batch_items: List[dict],
+        clean_client: str,
+        user_email: str,
+        usage_label: str
+    ) -> list:
+        count = len(batch_items)
+        prompt = f"""
+        Act as an expert {board_label} school exam setter for the subject '{subject_label}'.
+        Create {count} {difficulty} exam questions strictly in '{subject_label}' covering: '{topics_display}'.
+        {scoping_instruction}
+        {extra_metadata_block}
+
+        CRITICAL ANTI-TRUNCATION INSTRUCTION:
+        You MUST complete the following JSON structure EXACTLY as it is provided.
+        Replace every "[FILL_IN_...]" placeholder with a real, high-quality question and answer strictly belonging to '{subject_label}'.
+        For items with "internal_choice": true, provide a clear "OR" alternative inside the question text or expected answer.
+        DO NOT skip, remove, or shorten any part of the array. You must return all {count} items in "questions".
+
+        Return ONLY valid JSON. Do not include markdown blocks.
+
+        {{
+            "questions": {json.dumps(batch_items, indent=2)}
+        }}
+        """
+
+        response = client.models.generate_content(model=model_name, contents=prompt)
+
+        db = SessionLocal()
+        try:
+            log_gemini_usage(db, response, clean_client, user_email, "Faculty Dashboard", usage_label)
+        finally:
+            db.close()
+
+        cleaned = response.text.replace("```json", "").replace("```", "").strip()
+        start = cleaned.find("{")
+        end = cleaned.rfind("}")
+        if start != -1 and end != -1 and end > start:
+            cleaned = cleaned[start : end + 1]
+
+        try:
+            parsed = json.loads(cleaned)
+            raw_qs = parsed.get("questions", [])
+            if isinstance(raw_qs, list):
+                return raw_qs
+        except Exception:
+            pass
+        return []
+
     def generate_question_paper(
         self,
         topic: str = "",
@@ -567,9 +659,11 @@ Sign. of the Teacher                                        Sign. of the Dean.
         syllabus: str = "CBSE",
         assessment_type: str = "",
         grade_level: str = "",
-        subject: str = ""
+        subject: str = "",
+        language: str = "English"
     ):
-        actual_marks = int(num_questions) if (int(num_questions) > 0 and int(total_marks) == 50) else int(total_marks)
+        requested_q_count = int(num_questions or 0)
+        actual_marks = int(total_marks)
         if actual_marks <= 0:
             actual_marks = 50
 
@@ -580,6 +674,8 @@ Sign. of the Teacher                                        Sign. of the Dean.
 
         topics_display = ", ".join(covered_topics) if covered_topics else "General Syllabus"
         board_label = syllabus.strip() if syllabus and syllabus.strip() else "CBSE"
+        lang_label = language.strip() if language and language.strip() else "English"
+        subject_label = subject.strip() if subject and subject.strip() else "General Subject"
         clean_client = client_name.strip() if client_name and client_name.strip() else "SSS"
 
         is_ap_mode = self._is_ap_scert(board_label)
@@ -593,24 +689,27 @@ Sign. of the Teacher                                        Sign. of the Dean.
             )
             format_label = f"AP SCERT CCE/CBA ({ap_blueprint['assessment_type']})"
             scoping_instruction = f"""
-        SYLLABUS & COVERED TOPICS SCOPING ({board_label} — Continuous & Comprehensive Evaluation / CBA):
-- Follow the official Andhra Pradesh State Syllabus (SCERT AP) CCE / CBA competency framework and academic standards (conceptual understanding, problem-solving, application, and diagram/observation skills).
+        SYLLABUS, SUBJECT & COVERED TOPICS SCOPING ({board_label} — Continuous & Comprehensive Evaluation / CBA):
+- Follow the official Andhra Pradesh State Syllabus (SCERT AP) CCE / CBA competency framework and academic standards for Subject: {subject_label}.
 - Assessment Type: {ap_blueprint['assessment_type']} | Duration: {ap_blueprint['duration']} | Total Marks: {actual_marks}.
-- Grade / Class Context: {grade_level or 'Not specified'} | Subject: {subject or 'Not specified'}.
-  * Note for Class 7 vs Class 8 Science: Class 7 uses combined General Science; Class 8 splits into Physical Science (PS) and Biological Science (BS).
+- Grade / Class Context: {grade_level or 'Not specified'} | Subject: {subject_label}.
+  - Note for Class 7 vs Class 8 Science: Class 7 uses combined General Science; Class 8 splits into Physical Science (PS) and Biological Science (BS).
 - Covered Topics List: {json.dumps(covered_topics)}
-- STRICT CONSTRAINT: You MUST generate questions ONLY from the covered topics listed above. NEVER include questions from untaught topics.
+- STRICT SUBJECT & TOPIC CONSTRAINT: Every question MUST belong strictly to '{subject_label}' and ONLY to the covered topics listed above. NEVER drift into another subject (for example, do not generate math algebra/equations for English) or untaught topics.
 - Distribute questions evenly across all {len(covered_topics)} covered topic(s).
 - Frame every question directly without meta-phrases like "According to the textbook" or "Based on the chapter".
+- Output Language: Write all question text, options, and answers in {lang_label} (using native script where applicable). Keep JSON keys in English.
         """
         else:
             scoping_instruction = f"""
-        SYLLABUS & COVERED TOPICS SCOPING ({board_label}):
-- Follow the {board_label} exam pattern and curriculum rigor.
+        SYLLABUS, SUBJECT & COVERED TOPICS SCOPING ({board_label}):
+- Follow the {board_label} exam pattern and curriculum rigor for Subject: {subject_label}.
+- Grade / Class Context: {grade_level or 'Not specified'} | Subject: {subject_label}.
 - Covered Topics List: {json.dumps(covered_topics)}
-- STRICT CONSTRAINT: You MUST generate questions ONLY from the covered topics listed above. NEVER include questions from untaught topics.
+- STRICT SUBJECT & TOPIC CONSTRAINT: Every question MUST belong strictly to '{subject_label}' and ONLY to the covered topics listed above. NEVER drift into another subject (for example, do not generate math algebra/equations for English) or untaught topics.
 - Distribute questions evenly across all {len(covered_topics)} covered topic(s).
 - Frame every question directly without meta-phrases like "According to the textbook" or "Based on the chapter".
+- Output Language: Write all question text, options, and answers in {lang_label} (using native script where applicable). Keep JSON keys in English.
         """
 
             format_clean = str(format_type).lower().strip() if format_type else "all"
@@ -622,7 +721,97 @@ Sign. of the Teacher                                        Sign. of the Dean.
             q_num = 1
             format_label = "Mixed"
 
-            if is_mixed_mode:
+            if requested_q_count > 0:
+                count = max(1, min(requested_q_count, 50))
+                if "mcq" in format_clean or "quiz" in format_clean:
+                    format_label = "MCQ"
+                    for i in range(1, count + 1):
+                        skeleton.append({
+                            "q_num": i,
+                            "type": "mcq",
+                            "question": "[FILL_IN_QUESTION]",
+                            "options": ["[A] Option", "[B] Option", "[C] Option", "[D] Option"],
+                            "marks": 1,
+                            "answer": "[FILL_IN_ANSWER]"
+                        })
+                    actual_marks = count
+                elif "true" in format_clean or "false" in format_clean or "tf" in format_clean:
+                    format_label = "True/False"
+                    for i in range(1, count + 1):
+                        skeleton.append({
+                            "q_num": i,
+                            "type": "true_false",
+                            "question": "[FILL_IN_QUESTION]",
+                            "options": ["True", "False"],
+                            "marks": 1,
+                            "answer": "[FILL_IN_ANSWER]"
+                        })
+                    actual_marks = count
+                elif "fill" in format_clean or "blank" in format_clean:
+                    format_label = "Fill in the Blanks"
+                    for i in range(1, count + 1):
+                        skeleton.append({
+                            "q_num": i,
+                            "type": "fill_in_the_blank",
+                            "question": "[FILL_IN_QUESTION_WITH_BLANK]",
+                            "marks": 1,
+                            "answer": "[FILL_IN_ANSWER]"
+                        })
+                    actual_marks = count
+                elif "short" in format_clean:
+                    format_label = "Short Answers"
+                    for i in range(1, count + 1):
+                        skeleton.append({
+                            "q_num": i,
+                            "type": "short_answer",
+                            "question": "[FILL_IN_QUESTION]",
+                            "marks": 2,
+                            "max_characters": 180,
+                            "expected_answer": "[FILL_IN_ANSWER]"
+                        })
+                    actual_marks = count * 2
+                elif "long" in format_clean:
+                    format_label = "Long Answers"
+                    for i in range(1, count + 1):
+                        skeleton.append({
+                            "q_num": i,
+                            "type": "long_answer",
+                            "question": "[FILL_IN_QUESTION]",
+                            "marks": 5,
+                            "max_characters": 2000,
+                            "expected_answer": "[FILL_IN_ANSWER]"
+                        })
+                    actual_marks = count * 5
+                else:
+                    format_label = "Mixed"
+                    q_types = ["mcq", "true_false", "fill_in_the_blank", "short_answer", "long_answer"]
+                    marks_map = {"mcq": 1, "true_false": 1, "fill_in_the_blank": 1, "short_answer": 2, "long_answer": 5}
+                    for i in range(1, count + 1):
+                        qt = q_types[(i - 1) % len(q_types)]
+                        item = {
+                            "q_num": i,
+                            "type": qt,
+                            "question": "[FILL_IN_QUESTION]",
+                            "marks": marks_map[qt],
+                        }
+                        if qt == "mcq":
+                            item["options"] = ["[A] Option", "[B] Option", "[C] Option", "[D] Option"]
+                            item["answer"] = "[FILL_IN_ANSWER]"
+                        elif qt == "true_false":
+                            item["options"] = ["True", "False"]
+                            item["answer"] = "[FILL_IN_ANSWER]"
+                        elif qt == "fill_in_the_blank":
+                            item["answer"] = "[FILL_IN_ANSWER]"
+                        elif qt == "short_answer":
+                            item["max_characters"] = 180
+                            item["expected_answer"] = "[FILL_IN_ANSWER]"
+                        else:
+                            item["max_characters"] = 2000
+                            item["expected_answer"] = "[FILL_IN_ANSWER]"
+                        skeleton.append(item)
+                    actual_marks = sum(item["marks"] for item in skeleton)
+
+            elif is_mixed_mode:
                 dist = self._calculate_mixed_distribution(actual_marks)
                 format_label = "Mixed"
 
@@ -746,7 +935,6 @@ Sign. of the Teacher                                        Sign. of the Dean.
                     })
 
             else:
-                # Safe fallback to mixed mode so `prompt` is always initialized
                 dist = self._calculate_mixed_distribution(actual_marks)
                 format_label = "Mixed"
                 for _ in range(dist["mcq"]):
@@ -780,58 +968,110 @@ Sign. of the Teacher                                        Sign. of the Dean.
                     })
                     q_num += 1
 
-        total_items = len(skeleton)
         extra_metadata_block = ""
-        extra_json_fields = ""
         if is_ap_mode and ap_blueprint:
             extra_metadata_block = f"""
-        AP SCERT BLUEPRINT & CCE METADATA (INCLUDE IN JSON):
+        AP SCERT BLUEPRINT & CCE METADATA:
         {json.dumps(ap_blueprint, indent=2)}
         """
-            extra_json_fields = f',\n            "ap_blueprint": {json.dumps(ap_blueprint)}'
 
-        prompt = f"""
-        Act as an expert {board_label} school exam setter. Create a {difficulty} exam paper covering: '{topics_display}'.
-        {scoping_instruction}
-        {extra_metadata_block}
+        final_questions = []
+        chunk_size = 12
+        for start_idx in range(0, len(skeleton), chunk_size):
+            chunk = skeleton[start_idx : start_idx + chunk_size]
+            returned_chunk = self._generate_exam_batch(
+                board_label=board_label,
+                lang_label=lang_label,
+                subject_label=subject_label,
+                difficulty=difficulty,
+                topics_display=topics_display,
+                covered_topics=covered_topics,
+                scoping_instruction=scoping_instruction,
+                extra_metadata_block=extra_metadata_block,
+                batch_items=chunk,
+                clean_client=clean_client,
+                user_email=user_email,
+                usage_label=f"Generate Exam ({len(chunk)}Q batch)"
+            )
 
-        CRITICAL ANTI-TRUNCATION INSTRUCTION:
-        You MUST complete the following JSON structure EXACTLY as it is provided.
-        Replace every "[FILL_IN_...]" placeholder with a real, high-quality question/answer.
-        For items with "internal_choice": true, provide a clear "OR" alternative inside the question text or expected answer.
-        DO NOT skip, remove, or shorten any part of the array. You must return all {total_items} questions.
+            by_qnum = {
+                int(item["q_num"]): item
+                for item in returned_chunk
+                if isinstance(item, dict) and str(item.get("q_num", "")).isdigit()
+            }
 
-        Return ONLY valid JSON. Do not include markdown blocks.
+            for offset, slot in enumerate(chunk):
+                q_num = slot["q_num"]
+                candidate = by_qnum.get(q_num)
+                if candidate is None and offset < len(returned_chunk) and isinstance(returned_chunk[offset], dict):
+                    candidate = returned_chunk[offset]
 
-        {{
-            "topic": "{topics_display}",
-            "topics": {json.dumps(covered_topics)},
-            "syllabus": "{board_label}",
-            "difficulty": "{difficulty}",
-            "total_marks": {actual_marks},
-            "format": "{format_label}"{extra_json_fields},
-            "questions": {json.dumps(skeleton, indent=4)}
-        }}
-        """
+                if not self._is_valid_exam_question(candidate):
+                    retry_list = self._generate_exam_batch(
+                        board_label=board_label,
+                        lang_label=lang_label,
+                        subject_label=subject_label,
+                        difficulty=difficulty,
+                        topics_display=topics_display,
+                        covered_topics=covered_topics,
+                        scoping_instruction=scoping_instruction,
+                        extra_metadata_block=extra_metadata_block,
+                        batch_items=[slot],
+                        clean_client=clean_client,
+                        user_email=user_email,
+                        usage_label=f"Retry Blank Exam Question Q{q_num}"
+                    )
+                    candidate = retry_list[0] if retry_list and isinstance(retry_list[0], dict) else None
 
-        response = client.models.generate_content(model=model_name, contents=prompt)
+                merged = dict(slot)
+                if self._is_valid_exam_question(candidate):
+                    merged["question"] = str(candidate["question"]).strip()
+                    if "options" in merged and isinstance(candidate.get("options"), list) and len(candidate["options"]) >= 4:
+                        merged["options"] = [str(o).strip() for o in candidate["options"][:4]]
+                    if "answer" in merged:
+                        merged["answer"] = str(candidate.get("answer") or candidate.get("expected_answer") or "").strip()
+                    if "expected_answer" in merged:
+                        merged["expected_answer"] = str(candidate.get("expected_answer") or candidate.get("answer") or "").strip()
+                else:
+                    topic_ref = covered_topics[(q_num - 1) % len(covered_topics)] if covered_topics else subject_label
+                    merged["question"] = f"In {subject_label}, explain a key {difficulty.lower()} concept from {topic_ref} ({board_label})."
+                    if "options" in merged:
+                        if merged.get("type") == "true_false":
+                            merged["options"] = ["True", "False"]
+                            merged["answer"] = "True"
+                        else:
+                            merged["options"] = [
+                                f"(A) Core {subject_label} concept in {topic_ref}",
+                                f"(B) Unrelated concept outside {topic_ref}",
+                                f"(C) Incorrect rule application",
+                                f"(D) None of the above"
+                            ]
+                            merged["answer"] = f"(A) Core {subject_label} concept in {topic_ref}"
+                    if "expected_answer" in merged:
+                        merged["expected_answer"] = f"Key {subject_label} explanation for {topic_ref} under {board_label}."
+                    if "answer" in merged and "options" not in merged:
+                        merged["answer"] = f"Answer for {topic_ref} ({subject_label})"
 
-        db = SessionLocal()
-        try:
-            log_gemini_usage(db, response, clean_client, user_email, "Faculty Dashboard", "Generate Exam")
-        finally:
-            db.close()
+                final_questions.append(merged)
 
-        cleaned = response.text.replace("```json", "").replace("```", "").strip()
-        start = cleaned.find("{")
-        end = cleaned.rfind("}")
-        if start != -1 and end != -1 and end > start:
-            cleaned = cleaned[start : end + 1]
+        actual_marks = sum(int(item.get("marks", 0)) for item in final_questions)
+        if is_ap_mode and ap_blueprint:
+            ap_blueprint["marks"] = actual_marks
 
-        # Validate JSON structure before returning
-        parsed = json.loads(cleaned)
-        if is_ap_mode and ap_blueprint and "ap_blueprint" not in parsed:
+        parsed = {
+            "topic": topics_display,
+            "topics": covered_topics,
+            "syllabus": board_label,
+            "subject": subject_label,
+            "language": lang_label,
+            "difficulty": difficulty,
+            "total_marks": actual_marks,
+            "format": format_label,
+            "questions": final_questions,
+        }
+        if is_ap_mode and ap_blueprint:
             parsed["ap_blueprint"] = ap_blueprint
+
         return json.dumps(parsed)
 
     def auto_correct_answer(self, question: str, student_answer: str, rubric: str, user_email: str, client_name: str):
@@ -911,9 +1151,9 @@ Sign. of the Teacher                                        Sign. of the Dean.
         student marks, assessment results, and assignment submissions.
 
         Supports two modes:
-        1. Individual Student Report: Categorizes chapters into strong, average, and weak chapters
+1. Individual Student Report: Categorizes chapters into strong, average, and weak chapters
            based on marks/assessments/assignments, and highlights where to focus more.
-        2. Whole Class Report (Class Teacher View across all subjects): Groups students into good,
+2. Whole Class Report (Class Teacher View across all subjects): Groups students into good,
            average, and needs-support ("bad"/struggling) tiers across ALL subjects (not a single
            subject), evaluating assessments, marks, and assignment submissions.
         """
@@ -923,10 +1163,10 @@ Sign. of the Teacher                                        Sign. of the Dean.
 
         tone_and_rules = """
         TONE & BALANCED REPORTING RULES (CRITICAL):
-        - Write in a warm, soft, supportive, and confident teacher tone—never harsh, judgmental, or discouraging.
-        - Always present a balanced picture covering ALL THREE categories (Strong/Good, Average, and Weak/Needs-Support). Never show only negative/weak points.
-        - Base the evaluation strictly on the provided marks, assessment results, and assignment submissions (completion, timeliness, and quality).
-        - Return ONLY valid JSON. Do NOT wrap the output in markdown code blocks or add extra text.
+- Write in a warm, soft, supportive, and confident teacher tone—never harsh, judgmental, or discouraging.
+- Always present a balanced picture covering ALL THREE categories (Strong/Good, Average, and Weak/Needs-Support). Never show only negative/weak points.
+- Base the evaluation strictly on the provided marks, assessment results, and assignment submissions (completion, timeliness, and quality).
+- Return ONLY valid JSON. Do NOT wrap the output in markdown code blocks or add extra text.
         """
 
         if mode == "whole_class":
@@ -941,12 +1181,12 @@ Sign. of the Teacher                                        Sign. of the Dean.
             {tone_and_rules}
 
             CLASS EVALUATION REQUIREMENTS:
-            1. Cover ALL subjects represented across assessments, marks, and assignment submissions.
-            2. Categorize students into three balanced groups based on combined assessment marks and assignment submission performance:
-               - "good_students": Students performing strongly across subjects and keeping up well with assignments.
-               - "average_students": Students showing steady, moderate progress with room for growth.
-               - "needs_support_students": Students currently facing challenges or lower scores/submissions (referred to gently and constructively, never harshly).
-            3. Provide a subject-wise summary across all subjects and clear, encouraging next steps for the class teacher.
+1. Cover ALL subjects represented across assessments, marks, and assignment submissions.
+2. Categorize students into three balanced groups based on combined assessment marks and assignment submission performance:
+  - "good_students": Students performing strongly across subjects and keeping up well with assignments.
+  - "average_students": Students showing steady, moderate progress with room for growth.
+  - "needs_support_students": Students currently facing challenges or lower scores/submissions (referred to gently and constructively, never harshly).
+3. Provide a subject-wise summary across all subjects and clear, encouraging next steps for the class teacher.
 
             REQUIRED JSON SCHEMA:
             {{
@@ -998,12 +1238,12 @@ Sign. of the Teacher                                        Sign. of the Dean.
             {tone_and_rules}
 
             INDIVIDUAL STUDENT EVALUATION REQUIREMENTS:
-            1. Analyze performance across chapters using marks, assessment results, and assignment submissions.
-            2. Clearly classify chapters into:
-               - "strong_chapters": Chapters where the student scored high marks / performed well in assessments and assignments.
-               - "average_chapters": Chapters with moderate/steady performance.
-               - "weak_chapters": Chapters where the student got lower marks or needs more practice (presented softly and constructively).
-            3. Highlight "focus_areas" explaining specifically where the student should focus more to turn weak and average chapters into strengths.
+1. Analyze performance across chapters using marks, assessment results, and assignment submissions.
+2. Clearly classify chapters into:
+  - "strong_chapters": Chapters where the student scored high marks / performed well in assessments and assignments.
+  - "average_chapters": Chapters with moderate/steady performance.
+  - "weak_chapters": Chapters where the student got lower marks or needs more practice (presented softly and constructively).
+3. Highlight "focus_areas" explaining specifically where the student should focus more to turn weak and average chapters into strengths.
 
             REQUIRED JSON SCHEMA:
             {{
@@ -1058,8 +1298,6 @@ Sign. of the Teacher                                        Sign. of the Dean.
         if start != -1 and end != -1 and end > start:
             cleaned = cleaned[start : end + 1]
         return cleaned
-    
-    # --- Competitive Exam Prep Features ---
 
     # --- Competitive Exam Prep Features ---
 
@@ -1081,6 +1319,7 @@ Sign. of the Teacher                                        Sign. of the Dean.
 1. The Class {class_level} cognitive level and curriculum scope, AND
 2. The {board_label} syllabus textbook/chapter coverage for Class {class_level}.
         Do NOT include topics from higher classes or unrelated boards.
+        Provide a consistent count of 6 to 8 foundational topics per subject whenever the Class {class_level} {board_label} syllabus has at least that many relevant topics, so the topic count stays predictable across calls.
 
         Return ONLY valid JSON format. Do not use markdown blocks.
         Schema: {{"exam": "{exam_type}", "class": "{class_level}", "syllabus": "{board_label}", "subjects": [{{"subject_name": "Biology", "topics": ["Cell Structure", "Tissues"]}}]}}
@@ -1126,10 +1365,12 @@ Sign. of the Teacher                                        Sign. of the Dean.
         batch_items: List[dict],
         user_email: str,
         clean_client: str,
-        usage_label: str
+        usage_label: str,
+        language: str = "English"
     ) -> list:
         count = len(batch_items)
         topics_in_batch = list(dict.fromkeys(item["topic"] for item in batch_items))
+        lang_label = language.strip() if language and language.strip() else "English"
 
         prompt = f"""
         Act as an expert coaching instructor for the {exam_type} exam in India.
@@ -1139,6 +1380,7 @@ Sign. of the Teacher                                        Sign. of the Dean.
 - Calibrate concepts, terminology, and question depth specifically to Class {class_level} foundation level.
 - Align strictly with the {board_label} syllabus standards and textbook scope for Class {class_level} {subject}.
 - Do NOT introduce out-of-syllabus or higher-grade concepts beyond Class {class_level} {board_label}.
+- Write every question, option, answer, and explanation in {lang_label} (using native script where applicable). Keep JSON keys in English.
 - Every single item in "questions" MUST have a real, non-empty "question", 4 real "options" (A, B, C, D), "correct_answer", and concise 1-sentence "explanation". Never leave any field blank or with "[FILL_IN_...]".
 - Return ONLY valid JSON. Do not use markdown blocks.
 
@@ -1181,9 +1423,11 @@ Sign. of the Teacher                                        Sign. of the Dean.
         client_name: str = "SSS",
         syllabus: str = "CBSE",
         topics: Optional[List[str]] = None,
-        num_questions: int = 0
+        num_questions: int = 0,
+        language: str = "English"
     ):
         board_label = syllabus.strip() if syllabus and syllabus.strip() else "CBSE"
+        lang_label = language.strip() if language and language.strip() else "English"
         clean_client = client_name.strip() if client_name and client_name.strip() else "SSS"
 
         # Normalize single `topic` and/or list `topics`
@@ -1225,7 +1469,8 @@ Sign. of the Teacher                                        Sign. of the Dean.
                     batch_items=chunk,
                     user_email=user_email,
                     clean_client=clean_client,
-                    usage_label=f"Generate Competitive {content_type} ({len(chunk)}Q batch)"
+                    usage_label=f"Generate Competitive {content_type} ({len(chunk)}Q batch)",
+                    language=lang_label
                 )
 
                 # Map returned questions by q_num if available, else positional
@@ -1261,7 +1506,8 @@ Sign. of the Teacher                                        Sign. of the Dean.
                             batch_items=[slot],
                             user_email=user_email,
                             clean_client=clean_client,
-                            usage_label=f"Retry Blank Competitive Question Q{q_num}"
+                            usage_label=f"Retry Blank Competitive Question Q{q_num}",
+                            language=lang_label
                         )
                         fixed = retry_list[0] if retry_list and isinstance(retry_list[0], dict) else None
                         if self._is_valid_quiz_question(fixed):
@@ -1278,7 +1524,7 @@ Sign. of the Teacher                                        Sign. of the Dean.
                             final_questions.append({
                                 "q_num": q_num,
                                 "topic": slot["topic"],
-                                "question": f"Which statement best reflects a core Class {class_level} ({board_label}) foundation concept in {slot['topic']} ({subject})?",
+                                "question": f"Which statement best reflects a core Class {class_level} ({board_label}, {lang_label}) foundation concept in {slot['topic']} ({subject})?",
                                 "options": [
                                     f"A) Applying {slot['topic']} rules systematically to solve problems",
                                     f"B) Ignoring units and definitions in {slot['topic']}",
@@ -1293,6 +1539,7 @@ Sign. of the Teacher                                        Sign. of the Dean.
                 "exam": exam_type,
                 "class": class_level,
                 "syllabus": board_label,
+                "language": lang_label,
                 "subject": subject,
                 "topic": topics_display,
                 "topics": covered_topics,
@@ -1309,9 +1556,10 @@ Sign. of the Teacher                                        Sign. of the Dean.
 - Align strictly with the {board_label} syllabus standards and textbook scope for Class {class_level} {subject}.
 - Cover all listed topics: {topics_display}.
 - Do NOT introduce out-of-syllabus or higher-grade concepts beyond Class {class_level} {board_label}.
+- Write all content, notes, concepts, and formulas/facts in {lang_label} (using native script where applicable). Keep JSON keys in English.
 
         Return ONLY valid JSON format. Do not use markdown blocks.
-        Schema: {{"exam": "{exam_type}", "class": "{class_level}", "syllabus": "{board_label}", "subject": "{subject}", "topic": "{topics_display}", "topics": {json.dumps(covered_topics)}, "core_concepts": ["...", "..."], "detailed_notes": "...", "important_formulas_or_facts": ["...", "..."]}}
+        Schema: {{"exam": "{exam_type}", "class": "{class_level}", "syllabus": "{board_label}", "language": "{lang_label}", "subject": "{subject}", "topic": "{topics_display}", "topics": {json.dumps(covered_topics)}, "core_concepts": ["...", "..."], "detailed_notes": "...", "important_formulas_or_facts": ["...", "..."]}}
         """
 
         response = client.models.generate_content(model=model_name, contents=prompt)
