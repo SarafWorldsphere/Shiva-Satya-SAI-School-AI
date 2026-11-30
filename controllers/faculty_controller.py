@@ -106,137 +106,6 @@ class FacultyAIController:
         s = (syllabus or "").strip().upper()
         return any(token in s for token in ["AP", "SCERT", "ANDHRA", "CCE", "CBA"])
 
-    def _resolve_ap_blueprint(self, assessment_type: str, total_marks: int, grade_level: str) -> dict:
-        """
-        Resolves the SCERT AP CCE/CBA blueprint for FA (35M written / 50M CCE),
-        SA (80M: 60M Descriptive + 20M MCQ), Class 8 split science (40M per paper),
-        or Slip Test (3-5 questions).
-        """
-        kind = (assessment_type or "").strip().upper()
-        grade_clean = str(grade_level or "").strip().lower()
-        is_class_8 = "8" in grade_clean
-
-        if "SLIP" in kind:
-            return {
-                "assessment_type": "SLIP_TEST",
-                "duration": "1 Period (40 Mins)",
-                "marks": max(5, total_marks),
-                "cce_breakdown": {
-                    "written_slip_test": max(5, total_marks),
-                    "mode": "Informal lesson-ending check (3-5 competency questions)"
-                },
-                "sections": [
-                    {
-                        "section": "Slip Test",
-                        "part": "Lesson-Ending Check",
-                        "q_type": "short_answer",
-                        "count": 4,
-                        "marks_each": max(1, max(5, total_marks) // 4),
-                        "has_internal_choice": False,
-                        "omr_eligible": False
-                    }
-                ]
-            }
-
-        if kind in ["SA1", "SA2", "SUMMATIVE", "HALF-YEARLY", "ANNUAL", "CBA-3"] or total_marks >= 60:
-            sa_label = "SA2 / CBA-3 (Annual Exam)" if kind in ["SA2", "ANNUAL", "CBA-3"] else "SA1 (Summative Assessment 1 — Half-Yearly)"
-            if is_class_8 and total_marks == 40:
-                # Class 8 Physical Science or Biological Science single 40M paper (30M Descriptive + 10M MCQ)
-                return {
-                    "assessment_type": sa_label,
-                    "duration": "1 Hr 30 Mins",
-                    "marks": 40,
-                    "cce_breakdown": {
-                        "descriptive_part_a": 30,
-                        "objective_part_b_mcq": 10,
-                        "note": "Class 8 Science splits into separate Physical Science & Biological Science papers (40M each = 80M combined)."
-                    },
-                    "sections": [
-                        {"section": "Part B (Objective)", "part": "Part B", "q_type": "mcq", "count": 10, "marks_each": 1, "has_internal_choice": False, "omr_eligible": True},
-                        {"section": "Section I (Very Short Answer)", "part": "Part A", "q_type": "very_short_answer", "count": 3, "marks_each": 2, "has_internal_choice": False, "omr_eligible": False},
-                        {"section": "Section II (Short Answer)", "part": "Part A", "q_type": "short_answer", "count": 3, "marks_each": 4, "has_internal_choice": False, "omr_eligible": False},
-                        {"section": "Section III (Essay / Long Answer)", "part": "Part A", "q_type": "long_answer", "count": 2, "marks_each": 6, "has_internal_choice": True, "omr_eligible": False},
-                    ]
-                }
-            # Standard 80-mark SA1 / SA2 blueprint (60M Descriptive + 20M MCQs)
-            return {
-                "assessment_type": sa_label,
-                "duration": "2 Hrs 45 Mins to 3 Hrs",
-                "marks": 80,
-                "cce_breakdown": {
-                    "part_a_descriptive": 60,
-                    "part_b_objective_mcq": 20,
-                    "final_grading_formula": "20% FA average + 80% SA written exam (100 total; A1=91-100 down to E)"
-                },
-                "sections": [
-                    {"section": "Part B — Objective (MCQs)", "part": "Part B", "q_type": "mcq", "count": 20, "marks_each": 1, "has_internal_choice": False, "omr_eligible": True},
-                    {"section": "Part A — Section I (Very Short Answer)", "part": "Part A", "q_type": "very_short_answer", "count": 6, "marks_each": 2, "has_internal_choice": False, "omr_eligible": False},
-                    {"section": "Part A — Section II (Short Answer)", "part": "Part A", "q_type": "short_answer", "count": 6, "marks_each": 4, "has_internal_choice": False, "omr_eligible": False},
-                    {"section": "Part A — Section III (Essay / Long Answer)", "part": "Part A", "q_type": "long_answer", "count": 3, "marks_each": 8, "has_internal_choice": True, "omr_eligible": False},
-                ]
-            }
-
-        # Default SCERT AP Formative Assessment (FA1–FA4 / CBA-1 / Self-Assessment 2 / CBA-2)
-        # Written paper = 35M (1 Hr 15 Mins) + 15M CCE (5M Participation + 5M Written Work + 5M Project Work) = 50M
-        fa_label = kind if kind else "FA1 / CBA-1 (Formative Assessment)"
-        return {
-            "assessment_type": fa_label,
-            "duration": "1 Hr 15 Mins (Written Test)",
-            "marks": 35,
-            "cce_breakdown": {
-                "written_test_cba": 35,
-                "childrens_participation_reflection": 5,
-                "written_work_notebook": 5,
-                "project_work": 5,
-                "total_fa_marks": 50,
-                "scaled_to_term_weightage": 20
-            },
-            "sections": [
-                {"section": "Section A (Multiple Choice Questions)", "part": "Written (35M)", "q_type": "mcq", "count": 15, "marks_each": 1, "has_internal_choice": False, "omr_eligible": False},
-                {"section": "Section B (Very Short Answer Questions)", "part": "Written (35M)", "q_type": "very_short_answer", "count": 2, "marks_each": 2, "has_internal_choice": False, "omr_eligible": False},
-                {"section": "Section C (Short Answer Questions)", "part": "Written (35M)", "q_type": "short_answer", "count": 2, "marks_each": 4, "has_internal_choice": False, "omr_eligible": False},
-                {"section": "Section D (Essay / Long Answer Question)", "part": "Written (35M)", "q_type": "long_answer", "count": 1, "marks_each": 8, "has_internal_choice": True, "omr_eligible": False},
-            ]
-        }
-
-    def _build_ap_skeleton_and_marks(self, assessment_type: str, total_marks: int, grade_level: str):
-        bp = self._resolve_ap_blueprint(assessment_type, total_marks, grade_level)
-        skeleton = []
-        q_num = 1
-
-        for sec in bp["sections"]:
-            for _ in range(sec["count"]):
-                marks_each = sec["marks_each"]
-                q_type = sec["q_type"]
-                item = {
-                    "q_num": q_num,
-                    "section": sec["section"],
-                    "part": sec["part"],
-                    "type": q_type,
-                    "question": "[FILL_IN_QUESTION]",
-                    "marks": marks_each,
-                    "internal_choice": sec["has_internal_choice"],
-                }
-                if q_type == "mcq":
-                    item["options"] = ["(A) Option 1", "(B) Option 2", "(C) Option 3", "(D) Option 4"]
-                    item["answer"] = "[FILL_IN_ANSWER]"
-                elif q_type == "very_short_answer":
-                    item["max_characters"] = 180
-                    item["expected_answer"] = "[FILL_IN_ANSWER]"
-                elif q_type == "short_answer":
-                    item["max_characters"] = 400
-                    item["expected_answer"] = "[FILL_IN_ANSWER]"
-                else:
-                    item["max_characters"] = 2000
-                    item["expected_answer"] = "[FILL_IN_ANSWER]"
-                skeleton.append(item)
-                q_num += 1
-
-        # Compute exact sum of marks from skeleton so total_marks is strictly consistent
-        computed_marks = sum(item["marks"] for item in skeleton)
-        bp["marks"] = computed_marks
-        return skeleton, computed_marks, bp
-
     # --- REAL: Language script translator ---
     def translate_text(self, text: str, target_language: str, user_email: str, client_name: str) -> str:
         prompt = f"Translate to {target_language} (use native script only). Return ONLY the translation. Text: {text}"
@@ -561,7 +430,166 @@ Sign. of the Teacher                                        Sign. of the Dean.
 
         return json.loads(cleaned)
 
-    # --- BULLETPROOF QUESTION PAPER GENERATOR (SKELETON INJECTION + COVERED TOPICS + SCERT AP CCE/CBA) ---
+    def _resolve_ap_blueprint(self, assessment_type: str, total_marks: float, grade_level: str) -> dict:
+        """
+        Resolves exam blueprints for:
+        - Weekly Test: 10 marks (1 chapter)
+        - Class Test (CT): 12.5 marks (1-2 chapters)
+        - Periodic Test (PT-1..PT-4 / PT): 50 marks
+        - Formative Assessment (FA): 35 marks written
+        - Term Exam / Summative Assessment (SA / SA1 / SA2): 80 marks (full syllabus for Term)
+        - Slip Test: informal check
+        """
+        kind = (assessment_type or "").strip().upper()
+        grade_clean = str(grade_level or "").strip().lower()
+        is_class_8 = "8" in grade_clean
+
+        if "WEEKLY" in kind:
+            return {
+                "assessment_type": "WEEKLY_TEST",
+                "duration": "30 Mins",
+                "marks": 10,
+                "full_syllabus": False,
+                "sections": [
+                    {"section": "Section A (Multiple Choice Questions)", "part": "Written (10M)", "q_type": "mcq", "count": 5, "marks_each": 1, "has_internal_choice": False, "omr_eligible": False},
+                    {"section": "Section B (Short Answer Questions)", "part": "Written (10M)", "q_type": "short_answer", "count": 2, "marks_each": 2, "has_internal_choice": False, "omr_eligible": False},
+                    {"section": "Section C (Descriptive Answer)", "part": "Written (10M)", "q_type": "long_answer", "count": 1, "marks_each": 1, "has_internal_choice": False, "omr_eligible": False},
+                ]
+            }
+
+        if kind in {"CT", "CLASS_TEST", "CLASS TEST"} or "CLASS TEST" in kind:
+            return {
+                "assessment_type": "CLASS_TEST",
+                "duration": "45 Mins",
+                "marks": 12.5,
+                "fractional_marks_note": "Class Test (CT) carries 12.5 marks total.",
+                "full_syllabus": False,
+                "sections": [
+                    {"section": "Section A (Multiple Choice Questions)", "part": "Written (12.5M)", "q_type": "mcq", "count": 5, "marks_each": 1, "has_internal_choice": False, "omr_eligible": False},
+                    {"section": "Section B (Short Answer Questions)", "part": "Written (12.5M)", "q_type": "short_answer", "count": 3, "marks_each": 2, "has_internal_choice": False, "omr_eligible": False},
+                    {"section": "Section C (Descriptive Question — 1.5m weight)", "part": "Written (12.5M)", "q_type": "long_answer", "count": 1, "marks_each": 1.5, "has_internal_choice": False, "omr_eligible": False},
+                ]
+            }
+
+        if kind in {"PT", "PT1", "PT2", "PT3", "PT4", "PT-1", "PT-2", "PT-3", "PT-4", "PERIODIC", "PERIODIC_TEST"} or kind.startswith("PT"):
+            pt_label = kind if kind else "PT-1"
+            return {
+                "assessment_type": f"PERIODIC_TEST ({pt_label})",
+                "duration": "1 Hr 30 Mins",
+                "marks": 50,
+                "full_syllabus": False,
+                "sections": [
+                    {"section": "Section A (Multiple Choice Questions)", "part": "Written (50M)", "q_type": "mcq", "count": 10, "marks_each": 1, "has_internal_choice": False, "omr_eligible": False},
+                    {"section": "Section B (Short Answer Questions)", "part": "Written (50M)", "q_type": "short_answer", "count": 5, "marks_each": 2, "has_internal_choice": False, "omr_eligible": False},
+                    {"section": "Section C (Long Answer Questions)", "part": "Written (50M)", "q_type": "long_answer", "count": 6, "marks_each": 5, "has_internal_choice": True, "omr_eligible": False},
+                ]
+            }
+
+        if "SLIP" in kind:
+            return {
+                "assessment_type": "SLIP_TEST",
+                "duration": "1 Period (40 Mins)",
+                "marks": max(5, total_marks),
+                "cce_breakdown": {
+                    "written_slip_test": max(5, total_marks),
+                    "mode": "Informal lesson-ending check (3-5 competency questions)"
+                },
+                "sections": [
+                    {
+                        "section": "Slip Test",
+                        "part": "Lesson-Ending Check",
+                        "q_type": "short_answer",
+                        "count": 4,
+                        "marks_each": max(1, max(5, total_marks) // 4),
+                        "has_internal_choice": False,
+                        "omr_eligible": False
+                    }
+                ]
+            }
+
+        if "TERM" in kind or kind in ["SA1", "SA2", "SA", "SUMMATIVE", "HALF-YEARLY", "ANNUAL", "CBA-3"] or total_marks >= 60:
+            is_term = "TERM" in kind
+            sa_label = (
+                "TERM_EXAM (Full Syllabus — 80 Marks)"
+                if is_term
+                else ("SA2 / CBA-3 (Annual Exam)" if kind in ["SA2", "ANNUAL", "CBA-3"] else "SA1 (Summative Assessment 1 — Half-Yearly)")
+            )
+            return {
+                "assessment_type": sa_label,
+                "duration": "2 Hrs 45 Mins to 3 Hrs",
+                "marks": 80,
+                "full_syllabus": True if is_term else False,
+                "cce_breakdown": {
+                    "part_a_descriptive": 60,
+                    "part_b_objective_mcq": 20,
+                    "final_grading_formula": "20% FA average + 80% SA/Term written exam (100 total)"
+                },
+                "sections": [
+                    {"section": "Part B — Objective (MCQs)", "part": "Part B", "q_type": "mcq", "count": 20, "marks_each": 1, "has_internal_choice": False, "omr_eligible": True},
+                    {"section": "Part A — Section I (Very Short Answer)", "part": "Part A", "q_type": "very_short_answer", "count": 6, "marks_each": 2, "has_internal_choice": False, "omr_eligible": False},
+                    {"section": "Part A — Section II (Short Answer)", "part": "Part A", "q_type": "short_answer", "count": 6, "marks_each": 4, "has_internal_choice": False, "omr_eligible": False},
+                    {"section": "Part A — Section III (Essay / Long Answer)", "part": "Part A", "q_type": "long_answer", "count": 3, "marks_each": 8, "has_internal_choice": True, "omr_eligible": False},
+                ]
+            }
+
+        fa_label = kind if kind else "FA1 / CBA-1 (Formative Assessment)"
+        return {
+            "assessment_type": fa_label,
+            "duration": "1 Hr 15 Mins (Written Test)",
+            "marks": 35,
+            "full_syllabus": False,
+            "cce_breakdown": {
+                "written_test_cba": 35,
+                "childrens_participation_reflection": 5,
+                "written_work_notebook": 5,
+                "project_work": 5,
+                "total_fa_marks": 50,
+                "scaled_to_term_weightage": 20
+            },
+            "sections": [
+                {"section": "Section A (Multiple Choice Questions)", "part": "Written (35M)", "q_type": "mcq", "count": 15, "marks_each": 1, "has_internal_choice": False, "omr_eligible": False},
+                {"section": "Section B (Very Short Answer Questions)", "part": "Written (35M)", "q_type": "very_short_answer", "count": 2, "marks_each": 2, "has_internal_choice": False, "omr_eligible": False},
+                {"section": "Section C (Short Answer Questions)", "part": "Written (35M)", "q_type": "short_answer", "count": 2, "marks_each": 4, "has_internal_choice": False, "omr_eligible": False},
+                {"section": "Section D (Essay / Long Answer Question)", "part": "Written (35M)", "q_type": "long_answer", "count": 1, "marks_each": 8, "has_internal_choice": True, "omr_eligible": False},
+            ]
+        }
+
+    def _build_ap_skeleton_and_marks(self, assessment_type: str, total_marks: float, grade_level: str):
+        bp = self._resolve_ap_blueprint(assessment_type, total_marks, grade_level)
+        skeleton = []
+        q_num = 1
+
+        for sec in bp["sections"]:
+            for _ in range(sec["count"]):
+                marks_each = sec["marks_each"]
+                q_type = sec["q_type"]
+                item = {
+                    "q_num": q_num,
+                    "section": sec["section"],
+                    "part": sec["part"],
+                    "type": q_type,
+                    "question": "[FILL_IN_QUESTION]",
+                    "marks": marks_each,
+                    "internal_choice": sec["has_internal_choice"],
+                }
+                if q_type == "mcq":
+                    item["options"] = ["(A) Option 1", "(B) Option 2", "(C) Option 3", "(D) Option 4"]
+                    item["answer"] = "[FILL_IN_ANSWER]"
+                elif q_type == "very_short_answer":
+                    item["max_characters"] = 180
+                    item["expected_answer"] = "[FILL_IN_ANSWER]"
+                elif q_type == "short_answer":
+                    item["max_characters"] = 400
+                    item["expected_answer"] = "[FILL_IN_ANSWER]"
+                else:
+                    item["max_characters"] = 2000
+                    item["expected_answer"] = "[FILL_IN_ANSWER]"
+                skeleton.append(item)
+                q_num += 1
+
+        target_bp_marks = bp["marks"]
+        return skeleton, target_bp_marks, bp
+
     def _is_valid_exam_question(self, q: dict) -> bool:
         if not isinstance(q, dict):
             return False
@@ -662,12 +690,13 @@ Sign. of the Teacher                                        Sign. of the Dean.
         subject: str = "",
         language: str = "English"
     ):
+        from concurrent.futures import ThreadPoolExecutor
+
         requested_q_count = int(num_questions or 0)
-        actual_marks = int(total_marks)
+        actual_marks = float(total_marks) if total_marks else 50
         if actual_marks <= 0:
             actual_marks = 50
 
-        # Normalize covered-topics list (`topics: ["A Square and A Cube", ...]`) with fallback to single `topic`
         covered_topics = [t.strip() for t in (topics or []) if isinstance(t, str) and t.strip()]
         if not covered_topics and topic and topic.strip():
             covered_topics = [topic.strip()]
@@ -678,24 +707,30 @@ Sign. of the Teacher                                        Sign. of the Dean.
         subject_label = subject.strip() if subject and subject.strip() else "General Subject"
         clean_client = client_name.strip() if client_name and client_name.strip() else "SSS"
 
-        is_ap_mode = self._is_ap_scert(board_label)
+        kind_upper = (assessment_type or "").strip().upper()
+        uses_blueprint = self._is_ap_scert(board_label) or any(
+            tok in kind_upper for tok in ["WEEKLY", "CT", "CLASS", "PT", "TERM", "SA", "SLIP"]
+        )
         ap_blueprint = None
 
-        if is_ap_mode:
+        if uses_blueprint:
             skeleton, actual_marks, ap_blueprint = self._build_ap_skeleton_and_marks(
                 assessment_type=assessment_type,
                 total_marks=actual_marks,
                 grade_level=grade_level
             )
-            format_label = f"AP SCERT CCE/CBA ({ap_blueprint['assessment_type']})"
+            format_label = f"Blueprint ({ap_blueprint['assessment_type']})"
+            full_syl_note = (
+                "- FULL SYLLABUS MODE: Cover the full syllabus/all provided topics comprehensively across sections."
+                if ap_blueprint.get("full_syllabus")
+                else f"- Covered Topics List: {json.dumps(covered_topics)}\n- STRICT SUBJECT & TOPIC CONSTRAINT: Every question MUST belong strictly to '{subject_label}' and ONLY to the covered topics listed above."
+            )
             scoping_instruction = f"""
-        SYLLABUS, SUBJECT & COVERED TOPICS SCOPING ({board_label} — Continuous & Comprehensive Evaluation / CBA):
-- Follow the official Andhra Pradesh State Syllabus (SCERT AP) CCE / CBA competency framework and academic standards for Subject: {subject_label}.
+        SYLLABUS, SUBJECT & ASSESSMENT BLUEPRINT SCOPING ({board_label}):
+- Follow the {board_label} assessment standards for Subject: {subject_label}.
 - Assessment Type: {ap_blueprint['assessment_type']} | Duration: {ap_blueprint['duration']} | Total Marks: {actual_marks}.
 - Grade / Class Context: {grade_level or 'Not specified'} | Subject: {subject_label}.
-  - Note for Class 7 vs Class 8 Science: Class 7 uses combined General Science; Class 8 splits into Physical Science (PS) and Biological Science (BS).
-- Covered Topics List: {json.dumps(covered_topics)}
-- STRICT SUBJECT & TOPIC CONSTRAINT: Every question MUST belong strictly to '{subject_label}' and ONLY to the covered topics listed above. NEVER drift into another subject (for example, do not generate math algebra/equations for English) or untaught topics.
+{full_syl_note}
 - Distribute questions evenly across all {len(covered_topics)} covered topic(s).
 - Frame every question directly without meta-phrases like "According to the textbook" or "Based on the chapter".
 - Output Language: Write all question text, options, and answers in {lang_label} (using native script where applicable). Keep JSON keys in English.
@@ -812,7 +847,7 @@ Sign. of the Teacher                                        Sign. of the Dean.
                     actual_marks = sum(item["marks"] for item in skeleton)
 
             elif is_mixed_mode:
-                dist = self._calculate_mixed_distribution(actual_marks)
+                dist = self._calculate_mixed_distribution(int(actual_marks))
                 format_label = "Mixed"
 
                 for _ in range(dist["mcq"]):
@@ -866,7 +901,7 @@ Sign. of the Teacher                                        Sign. of the Dean.
                     q_num += 1
 
             elif "true" in format_clean or "false" in format_clean or "tf" in format_clean:
-                count = max(15, actual_marks)
+                count = max(15, int(actual_marks))
                 actual_marks = count
                 format_label = "True/False"
                 for i in range(1, count + 1):
@@ -880,7 +915,7 @@ Sign. of the Teacher                                        Sign. of the Dean.
                     })
 
             elif "mcq" in format_clean or "quiz" in format_clean:
-                count = max(15, actual_marks)
+                count = max(15, int(actual_marks))
                 actual_marks = count
                 format_label = "MCQ"
                 for i in range(1, count + 1):
@@ -894,7 +929,7 @@ Sign. of the Teacher                                        Sign. of the Dean.
                     })
 
             elif "short" in format_clean:
-                count = max(15, actual_marks // 2)
+                count = max(15, int(actual_marks) // 2)
                 actual_marks = count * 2
                 format_label = "Short Answers"
                 for i in range(1, count + 1):
@@ -908,7 +943,7 @@ Sign. of the Teacher                                        Sign. of the Dean.
                     })
 
             elif "fill" in format_clean or "blank" in format_clean:
-                count = max(15, actual_marks)
+                count = max(15, int(actual_marks))
                 actual_marks = count
                 format_label = "Fill in the Blanks"
                 for i in range(1, count + 1):
@@ -921,7 +956,7 @@ Sign. of the Teacher                                        Sign. of the Dean.
                     })
 
             elif "long" in format_clean:
-                count = max(5, actual_marks // 5)
+                count = max(5, int(actual_marks) // 5)
                 actual_marks = count * 5
                 format_label = "Long Answers"
                 for i in range(1, count + 1):
@@ -935,7 +970,7 @@ Sign. of the Teacher                                        Sign. of the Dean.
                     })
 
             else:
-                dist = self._calculate_mixed_distribution(actual_marks)
+                dist = self._calculate_mixed_distribution(int(actual_marks))
                 format_label = "Mixed"
                 for _ in range(dist["mcq"]):
                     skeleton.append({
@@ -969,17 +1004,17 @@ Sign. of the Teacher                                        Sign. of the Dean.
                     q_num += 1
 
         extra_metadata_block = ""
-        if is_ap_mode and ap_blueprint:
+        if ap_blueprint:
             extra_metadata_block = f"""
-        AP SCERT BLUEPRINT & CCE METADATA:
+        EXAM BLUEPRINT METADATA:
         {json.dumps(ap_blueprint, indent=2)}
         """
 
-        final_questions = []
-        chunk_size = 12
-        for start_idx in range(0, len(skeleton), chunk_size):
-            chunk = skeleton[start_idx : start_idx + chunk_size]
-            returned_chunk = self._generate_exam_batch(
+        chunk_size = 15
+        chunks = [skeleton[i : i + chunk_size] for i in range(0, len(skeleton), chunk_size)]
+
+        def _run_exam_batch(chunk):
+            return self._generate_exam_batch(
                 board_label=board_label,
                 lang_label=lang_label,
                 subject_label=subject_label,
@@ -994,6 +1029,12 @@ Sign. of the Teacher                                        Sign. of the Dean.
                 usage_label=f"Generate Exam ({len(chunk)}Q batch)"
             )
 
+        max_workers = min(4, len(chunks)) if chunks else 1
+        with ThreadPoolExecutor(max_workers=max_workers) as pool:
+            batch_results = list(pool.map(_run_exam_batch, chunks))
+
+        final_questions = []
+        for chunk, returned_chunk in zip(chunks, batch_results):
             by_qnum = {
                 int(item["q_num"]): item
                 for item in returned_chunk
@@ -1054,9 +1095,10 @@ Sign. of the Teacher                                        Sign. of the Dean.
 
                 final_questions.append(merged)
 
-        actual_marks = sum(int(item.get("marks", 0)) for item in final_questions)
-        if is_ap_mode and ap_blueprint:
-            ap_blueprint["marks"] = actual_marks
+        if ap_blueprint:
+            actual_marks = ap_blueprint["marks"]
+        else:
+            actual_marks = sum(float(item.get("marks", 0)) for item in final_questions)
 
         parsed = {
             "topic": topics_display,
@@ -1069,7 +1111,7 @@ Sign. of the Teacher                                        Sign. of the Dean.
             "format": format_label,
             "questions": final_questions,
         }
-        if is_ap_mode and ap_blueprint:
+        if ap_blueprint:
             parsed["ap_blueprint"] = ap_blueprint
 
         return json.dumps(parsed)
@@ -1138,6 +1180,200 @@ Sign. of the Teacher                                        Sign. of the Dean.
 
         return "individual_student"
 
+    def _fetch_performance_from_db(self, performance_data: dict, scope_description: str, mode: str) -> dict:
+        """
+        Fetches assessment results, assignment results, and quiz responses from PostgreSQL
+        when performance_data is empty or needs enrichment for individual or whole-class reports.
+        """
+        data = performance_data if isinstance(performance_data, dict) else {}
+        student_id = data.get("student_id")
+        student_name = str(data.get("student_name") or data.get("full_name") or "").strip()
+        roll_no = str(data.get("roll_no") or data.get("roll_number") or "").strip()
+        class_name = str(data.get("class_name") or data.get("grade_level") or "").strip()
+        section = str(data.get("section") or "").strip()
+
+        db = SessionLocal()
+        try:
+            filters = ["COALESCE(ar.is_absent, false) = false"]
+            params: dict = {}
+
+            if mode == "individual_student":
+                if student_id is not None and str(student_id).strip().isdigit():
+                    filters.append("ar.student_id = :student_id")
+                    params["student_id"] = int(str(student_id).strip())
+                elif student_name:
+                    filters.append("(LOWER(ar.student_name) LIKE LOWER(:sname) OR LOWER(sm.full_name) LIKE LOWER(:sname))")
+                    params["sname"] = f"%{student_name}%"
+                elif roll_no:
+                    filters.append("(LOWER(COALESCE(ar.roll_number, '')) = LOWER(:rno) OR LOWER(COALESCE(sm.roll_no, '')) = LOWER(:rno))")
+                    params["rno"] = roll_no
+
+            if class_name:
+                filters.append("LOWER(COALESCE(sm.class_name, a.class_name, '')) LIKE LOWER(:cname)")
+                params["cname"] = f"%{class_name}%"
+            if section:
+                filters.append("LOWER(COALESCE(sm.section, a.section, '')) = LOWER(:sec)")
+                params["sec"] = section.lower()
+
+            where_sql = " AND ".join(filters)
+
+            assessment_rows = db.execute(
+                text(
+                    f"""
+                    SELECT
+                        ar.student_id,
+                        COALESCE(NULLIF(TRIM(ar.student_name), ''), NULLIF(TRIM(sm.full_name), ''), 'Student #' || COALESCE(ar.student_id::text, '')) AS student_name,
+                        COALESCE(NULLIF(TRIM(ar.roll_number), ''), NULLIF(TRIM(sm.roll_no), ''), '') AS roll_no,
+                        COALESCE(NULLIF(TRIM(sm.class_name), ''), NULLIF(TRIM(a.class_name), ''), '') AS class_name,
+                        COALESCE(NULLIF(TRIM(sm.section), ''), NULLIF(TRIM(a.section), ''), '') AS section,
+                        COALESCE(NULLIF(TRIM(a.subject), ''), 'General') AS subject,
+                        COALESCE(NULLIF(TRIM(a.chapter), ''), NULLIF(TRIM(a.title), ''), 'General') AS chapter,
+                        COALESCE(a.assessment_type, 'Assessment') AS assessment_type,
+                        COALESCE(ar.marks_obtained, 0) AS marks_obtained,
+                        COALESCE(a.max_marks, 100) AS max_marks,
+                        ar.percentage,
+                        ar.created_at
+                    FROM assessment_results ar
+                    LEFT JOIN student_master sm
+                        ON sm.student_id = ar.student_id
+                    LEFT JOIN assessments a
+                        ON a.assessment_id = ar.assessment_id
+                    WHERE {where_sql}
+                    ORDER BY ar.created_at DESC NULLS LAST
+                    LIMIT 300
+                    """
+                ),
+                params,
+            ).fetchall()
+
+            assignment_rows = db.execute(
+                text(
+                    """
+                    SELECT
+                        assr.student_id,
+                        COALESCE(NULLIF(TRIM(sm.full_name), ''), 'Student #' || COALESCE(assr.student_id::text, '')) AS student_name,
+                        COALESCE(NULLIF(TRIM(sm.roll_no), ''), '') AS roll_no,
+                        COALESCE(NULLIF(TRIM(assr.class_name), ''), COALESCE(NULLIF(TRIM(sm.class_name), ''), '')) AS class_name,
+                        COALESCE(NULLIF(TRIM(sm.section), ''), '') AS section,
+                        COALESCE(NULLIF(TRIM(assr.assignment_title), ''), 'Assignment') AS assignment_title,
+                        COALESCE(assr.status, 'submitted') AS status,
+                        COALESCE(assr.marks_obtained, 0) AS marks_obtained,
+                        COALESCE(assr.total_marks, 100) AS total_marks,
+                        COALESCE(assr.submitted_at, assr.created_datetime) AS recorded_at
+                    FROM assignment_results assr
+                    LEFT JOIN student_master sm
+                        ON sm.student_id = assr.student_id
+                    ORDER BY recorded_at DESC NULLS LAST
+                    LIMIT 200
+                    """
+                )
+            ).fetchall()
+
+            quiz_rows = db.execute(
+                text(
+                    """
+                    SELECT
+                        qr.student_id,
+                        COALESCE(NULLIF(TRIM(sm.full_name), ''), 'Student #' || COALESCE(qr.student_id::text, '')) AS student_name,
+                        qr.quiz_id,
+                        COALESCE(qr.score, 0) AS score,
+                        COALESCE(qr.total_marks, 100) AS total_marks,
+                        qr.percentage,
+                        COALESCE(qr.completed_at, qr.created_datetime) AS recorded_at
+                    FROM quiz_response qr
+                    LEFT JOIN student_master sm
+                        ON sm.student_id = qr.student_id
+                    ORDER BY recorded_at DESC NULLS LAST
+                    LIMIT 100
+                    """
+                )
+            ).fetchall()
+
+            assessments_list = [
+                {
+                    "student_id": r.student_id,
+                    "student_name": r.student_name,
+                    "roll_no": r.roll_no,
+                    "class_name": r.class_name,
+                    "section": r.section,
+                    "subject": r.subject,
+                    "chapter": r.chapter,
+                    "assessment_type": r.assessment_type,
+                    "marks_obtained": float(r.marks_obtained) if r.marks_obtained is not None else 0.0,
+                    "max_marks": float(r.max_marks) if r.max_marks is not None else 100.0,
+                    "percentage": float(r.percentage) if r.percentage is not None else None,
+                    "recorded_at": r.created_at.isoformat() if r.created_at else None,
+                }
+                for r in assessment_rows
+            ]
+
+            if mode == "individual_student" and assessments_list:
+                matched_sids = {item["student_id"] for item in assessments_list if item["student_id"] is not None}
+                assignments_list = [
+                    {
+                        "student_id": r.student_id,
+                        "student_name": r.student_name,
+                        "assignment_title": r.assignment_title,
+                        "status": r.status,
+                        "marks_obtained": float(r.marks_obtained) if r.marks_obtained is not None else 0.0,
+                        "total_marks": float(r.total_marks) if r.total_marks is not None else 100.0,
+                        "recorded_at": r.recorded_at.isoformat() if r.recorded_at else None,
+                    }
+                    for r in assignment_rows
+                    if not matched_sids or r.student_id in matched_sids
+                ]
+                quizzes_list = [
+                    {
+                        "student_id": r.student_id,
+                        "student_name": r.student_name,
+                        "quiz_id": r.quiz_id,
+                        "score": float(r.score) if r.score is not None else 0.0,
+                        "total_marks": float(r.total_marks) if r.total_marks is not None else 100.0,
+                        "percentage": float(r.percentage) if r.percentage is not None else None,
+                        "recorded_at": r.recorded_at.isoformat() if r.recorded_at else None,
+                    }
+                    for r in quiz_rows
+                    if not matched_sids or r.student_id in matched_sids
+                ]
+            else:
+                assignments_list = [
+                    {
+                        "student_id": r.student_id,
+                        "student_name": r.student_name,
+                        "assignment_title": r.assignment_title,
+                        "status": r.status,
+                        "marks_obtained": float(r.marks_obtained) if r.marks_obtained is not None else 0.0,
+                        "total_marks": float(r.total_marks) if r.total_marks is not None else 100.0,
+                        "recorded_at": r.recorded_at.isoformat() if r.recorded_at else None,
+                    }
+                    for r in assignment_rows[:60]
+                ]
+                quizzes_list = [
+                    {
+                        "student_id": r.student_id,
+                        "student_name": r.student_name,
+                        "quiz_id": r.quiz_id,
+                        "score": float(r.score) if r.score is not None else 0.0,
+                        "total_marks": float(r.total_marks) if r.total_marks is not None else 100.0,
+                        "percentage": float(r.percentage) if r.percentage is not None else None,
+                        "recorded_at": r.recorded_at.isoformat() if r.recorded_at else None,
+                    }
+                    for r in quiz_rows[:30]
+                ]
+
+            return {
+                "provided_context": data,
+                "scope": scope_description,
+                "assessment_results": assessments_list,
+                "assignment_results": assignments_list,
+                "quiz_responses": quizzes_list,
+            }
+        except Exception as exc:
+            print(f"⚠️ Could not load performance records from DB: {exc}")
+            return data
+        finally:
+            db.close()
+
     def evaluate_performance(
         self,
         performance_data: dict,
@@ -1149,17 +1385,11 @@ Sign. of the Teacher                                        Sign. of the Dean.
         """
         Generates a balanced, encouraging, and confident performance evaluation report using
         student marks, assessment results, and assignment submissions.
-
-        Supports two modes:
-1. Individual Student Report: Categorizes chapters into strong, average, and weak chapters
-           based on marks/assessments/assignments, and highlights where to focus more.
-2. Whole Class Report (Class Teacher View across all subjects): Groups students into good,
-           average, and needs-support ("bad"/struggling) tiers across ALL subjects (not a single
-           subject), evaluating assessments, marks, and assignment submissions.
         """
         clean_client = client_name.strip() if client_name and client_name.strip() else "SSS"
         mode = self._resolve_evaluation_mode(performance_data, scope_description, report_type=report_type)
-        serialized_data = json.dumps(performance_data, indent=2, default=str)
+        enriched_data = self._fetch_performance_from_db(performance_data, scope_description, mode)
+        serialized_data = json.dumps(enriched_data, indent=2, default=str)
 
         tone_and_rules = """
         TONE & BALANCED REPORTING RULES (CRITICAL):
@@ -1298,7 +1528,7 @@ Sign. of the Teacher                                        Sign. of the Dean.
         if start != -1 and end != -1 and end > start:
             cleaned = cleaned[start : end + 1]
         return cleaned
-
+    
     # --- Competitive Exam Prep Features ---
 
     def get_competitive_exam_structure(
@@ -1351,7 +1581,12 @@ Sign. of the Teacher                                        Sign. of the Dean.
             return False
         if not isinstance(opts, list) or len(opts) < 4:
             return False
-        if any((not str(o).strip()) or ("[FILL_IN_" in str(o)) or (str(o).strip() in {"...", "A) ...", "B) ...", "C) ...", "D) ..."}) for o in opts[:4]):
+        if any(
+            (not str(o).strip())
+            or ("[FILL_IN_" in str(o))
+            or (str(o).strip() in {"...", "A) ...", "B) ...", "C) ...", "D) ..."})
+            for o in opts[:4]
+        ):
             return False
         return True
 
@@ -1426,11 +1661,12 @@ Sign. of the Teacher                                        Sign. of the Dean.
         num_questions: int = 0,
         language: str = "English"
     ):
+        from concurrent.futures import ThreadPoolExecutor
+
         board_label = syllabus.strip() if syllabus and syllabus.strip() else "CBSE"
         lang_label = language.strip() if language and language.strip() else "English"
         clean_client = client_name.strip() if client_name and client_name.strip() else "SSS"
 
-        # Normalize single `topic` and/or list `topics`
         covered_topics = [t.strip() for t in (topics or []) if isinstance(t, str) and t.strip()]
         if not covered_topics and topic and topic.strip():
             covered_topics = [topic.strip()]
@@ -1456,11 +1692,11 @@ Sign. of the Teacher                                        Sign. of the Dean.
                     "explanation": "[FILL_IN_CONCISE_EXPLANATION]"
                 })
 
-            final_questions = []
-            chunk_size = 12
-            for start_idx in range(0, target_count, chunk_size):
-                chunk = skeleton[start_idx : start_idx + chunk_size]
-                returned_chunk = self._generate_quiz_batch(
+            chunk_size = 10
+            chunks = [skeleton[i : i + chunk_size] for i in range(0, target_count, chunk_size)]
+
+            def _run_batch(chunk):
+                return self._generate_quiz_batch(
                     exam_type=exam_type,
                     class_level=class_level,
                     subject=subject,
@@ -1473,7 +1709,12 @@ Sign. of the Teacher                                        Sign. of the Dean.
                     language=lang_label
                 )
 
-                # Map returned questions by q_num if available, else positional
+            max_workers = min(4, len(chunks)) if chunks else 1
+            with ThreadPoolExecutor(max_workers=max_workers) as pool:
+                batch_results = list(pool.map(_run_batch, chunks))
+
+            final_questions = []
+            for chunk, returned_chunk in zip(chunks, batch_results):
                 by_qnum = {
                     int(item["q_num"]): item
                     for item in returned_chunk
@@ -1486,17 +1727,7 @@ Sign. of the Teacher                                        Sign. of the Dean.
                     if candidate is None and offset < len(returned_chunk) and isinstance(returned_chunk[offset], dict):
                         candidate = returned_chunk[offset]
 
-                    if self._is_valid_quiz_question(candidate):
-                        final_questions.append({
-                            "q_num": q_num,
-                            "topic": str(candidate.get("topic") or slot["topic"]).strip(),
-                            "question": str(candidate["question"]).strip(),
-                            "options": [str(o).strip() for o in candidate["options"][:4]],
-                            "correct_answer": str(candidate["correct_answer"]).strip(),
-                            "explanation": str(candidate.get("explanation") or "").strip(),
-                        })
-                    else:
-                        # Retry any missing/blank question in a small targeted call so no slot stays blank
+                    if not self._is_valid_quiz_question(candidate):
                         retry_list = self._generate_quiz_batch(
                             exam_type=exam_type,
                             class_level=class_level,
@@ -1509,31 +1740,31 @@ Sign. of the Teacher                                        Sign. of the Dean.
                             usage_label=f"Retry Blank Competitive Question Q{q_num}",
                             language=lang_label
                         )
-                        fixed = retry_list[0] if retry_list and isinstance(retry_list[0], dict) else None
-                        if self._is_valid_quiz_question(fixed):
-                            final_questions.append({
-                                "q_num": q_num,
-                                "topic": slot["topic"],
-                                "question": str(fixed["question"]).strip(),
-                                "options": [str(o).strip() for o in fixed["options"][:4]],
-                                "correct_answer": str(fixed["correct_answer"]).strip(),
-                                "explanation": str(fixed.get("explanation") or "").strip(),
-                            })
-                        else:
-                            # Guaranteed non-blank fallback so UI never renders an empty question card
-                            final_questions.append({
-                                "q_num": q_num,
-                                "topic": slot["topic"],
-                                "question": f"Which statement best reflects a core Class {class_level} ({board_label}, {lang_label}) foundation concept in {slot['topic']} ({subject})?",
-                                "options": [
-                                    f"A) Applying {slot['topic']} rules systematically to solve problems",
-                                    f"B) Ignoring units and definitions in {slot['topic']}",
-                                    f"C) Applying unrelated higher-class formulas without verification",
-                                    f"D) Guessing values without checking constraints"
-                                ],
-                                "correct_answer": f"A) Applying {slot['topic']} rules systematically to solve problems",
-                                "explanation": f"Foundation preparation in {slot['topic']} emphasizes accurate definitions and step-by-step application aligned with {board_label}."
-                            })
+                        candidate = retry_list[0] if retry_list and isinstance(retry_list[0], dict) else None
+
+                    if self._is_valid_quiz_question(candidate):
+                        final_questions.append({
+                            "q_num": q_num,
+                            "topic": str(candidate.get("topic") or slot["topic"]).strip(),
+                            "question": str(candidate["question"]).strip(),
+                            "options": [str(o).strip() for o in candidate["options"][:4]],
+                            "correct_answer": str(candidate["correct_answer"]).strip(),
+                            "explanation": str(candidate.get("explanation") or "").strip(),
+                        })
+                    else:
+                        final_questions.append({
+                            "q_num": q_num,
+                            "topic": slot["topic"],
+                            "question": f"Which statement best reflects a core Class {class_level} ({board_label}, {lang_label}) foundation concept in {slot['topic']} ({subject})?",
+                            "options": [
+                                f"A) Applying {slot['topic']} rules systematically to solve problems",
+                                f"B) Ignoring units and definitions in {slot['topic']}",
+                                f"C) Applying unrelated higher-class formulas without verification",
+                                f"D) Guessing values without checking constraints"
+                            ],
+                            "correct_answer": f"A) Applying {slot['topic']} rules systematically to solve problems",
+                            "explanation": f"Foundation preparation in {slot['topic']} emphasizes accurate definitions and step-by-step application aligned with {board_label}."
+                        })
 
             result_obj = {
                 "exam": exam_type,

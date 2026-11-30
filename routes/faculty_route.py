@@ -1,5 +1,5 @@
 import json
-from typing import List, Optional
+from typing import List, Optional, Union
 from fastapi import APIRouter, File, UploadFile, HTTPException, Form
 from pydantic import BaseModel
 from controllers.faculty_controller import FacultyAIController
@@ -46,8 +46,8 @@ class QuestionPaperRequest(BaseModel):
     difficulty: str = "Medium"
     format_type: str = "all"
     num_questions: int = 0
-    total_marks: int = 50
-    assessment_type: str = ""        # e.g., "FA1", "FA2", "SA1", "FA3", "FA4", "SA2", "SLIP_TEST"
+    total_marks: Union[int, float] = 50
+    assessment_type: str = ""        # e.g., "WEEKLY", "CT", "PT-1", "FA1", "SA1", "TERM", "SLIP_TEST"
     grade_level: str = ""            # e.g., "Class 7", "Class 8"
     subject: str = ""                # e.g., "Physical Science", "Biological Science", "General Science", "English", "Telugu"
     language: str = "English"        # e.g., "English", "Telugu", "Hindi"
@@ -69,8 +69,13 @@ class AlertRequest(BaseModel):
 
 class AssessmentRequest(BaseModel):
     scope_description: str 
-    performance_data: dict
+    performance_data: dict = {}
     report_type: str = ""            # Optional: "individual_student" | "whole_class" (auto-detected if omitted)
+    student_id: Optional[int] = None
+    student_name: str = ""
+    roll_no: str = ""
+    class_name: str = ""
+    section: str = ""
     user_email: str
     client_name: str = "SSS"
 
@@ -263,8 +268,20 @@ def generate_alert(req: AlertRequest):
 @router.post("/assess")
 def evaluate_performance(req: AssessmentRequest):
     try:
+        merged_perf_data = dict(req.performance_data or {})
+        if req.student_id is not None and "student_id" not in merged_perf_data:
+            merged_perf_data["student_id"] = req.student_id
+        if req.student_name.strip() and not merged_perf_data.get("student_name"):
+            merged_perf_data["student_name"] = req.student_name.strip()
+        if req.roll_no.strip() and not merged_perf_data.get("roll_no"):
+            merged_perf_data["roll_no"] = req.roll_no.strip()
+        if req.class_name.strip() and not merged_perf_data.get("class_name"):
+            merged_perf_data["class_name"] = req.class_name.strip()
+        if req.section.strip() and not merged_perf_data.get("section"):
+            merged_perf_data["section"] = req.section.strip()
+
         assessment_str = faculty_controller.evaluate_performance(
-            performance_data=req.performance_data,
+            performance_data=merged_perf_data,
             scope_description=req.scope_description,
             user_email=req.user_email,
             client_name=req.client_name,
