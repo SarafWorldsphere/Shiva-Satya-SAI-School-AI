@@ -1675,7 +1675,7 @@ Sign. of the Teacher                                        Sign. of the Dean.
 
         topics_display = ", ".join(covered_topics)
         target_count = int(num_questions) if int(num_questions or 0) > 0 else 5
-        target_count = max(1, min(target_count, 50))
+        target_count = max(1, min(target_count, 500))
 
         is_quiz = content_type.strip().lower() == "quiz"
 
@@ -1692,7 +1692,7 @@ Sign. of the Teacher                                        Sign. of the Dean.
                     "explanation": "[FILL_IN_CONCISE_EXPLANATION]"
                 })
 
-            chunk_size = 10
+            chunk_size = 20
             chunks = [skeleton[i : i + chunk_size] for i in range(0, target_count, chunk_size)]
 
             def _run_batch(chunk):
@@ -1709,9 +1709,12 @@ Sign. of the Teacher                                        Sign. of the Dean.
                     language=lang_label
                 )
 
-            max_workers = min(4, len(chunks)) if chunks else 1
-            with ThreadPoolExecutor(max_workers=max_workers) as pool:
-                batch_results = list(pool.map(_run_batch, chunks))
+            batch_results = []
+            wave_size = 6
+            for wave_start in range(0, len(chunks), wave_size):
+                wave_chunks = chunks[wave_start : wave_start + wave_size]
+                with ThreadPoolExecutor(max_workers=len(wave_chunks)) as pool:
+                    batch_results.extend(pool.map(_run_batch, wave_chunks))
 
             final_questions = []
             for chunk, returned_chunk in zip(chunks, batch_results):
@@ -1727,7 +1730,7 @@ Sign. of the Teacher                                        Sign. of the Dean.
                     if candidate is None and offset < len(returned_chunk) and isinstance(returned_chunk[offset], dict):
                         candidate = returned_chunk[offset]
 
-                    if not self._is_valid_quiz_question(candidate):
+                    if not self._is_valid_quiz_question(candidate) and target_count <= 100:
                         retry_list = self._generate_quiz_batch(
                             exam_type=exam_type,
                             class_level=class_level,

@@ -92,7 +92,7 @@ class CompetitiveContentRequest(BaseModel):
     subject: str
     topic: Optional[str] = ""        # Backward-compatible single topic
     topics: List[str] = []           # Optional multi-topic list for single-call generation
-    num_questions: int = 0           # Optional question count (e.g., 10, 25, 50; defaults to 5 when 0)
+    num_questions: int = 0           # Optional question count (e.g., 10, 25, 50, 100, 200, 500; defaults to 5 when 0)
     content_type: str                # 'Quiz' or 'Study Material'
     syllabus: str = "CBSE"           # "CBSE" | "SCERT AP" | "State"
     language: str = "English"        # e.g., "English", "Telugu", "Hindi"
