@@ -3,13 +3,13 @@ import re
 import base64
 import json
 from typing import List, Optional
+from sqlalchemy import text
 from google.cloud import texttospeech
 from google.cloud import speech
 from google.api_core.client_options import ClientOptions
 
 from config.ai_config import client, model_name
 from config.database import SessionLocal
-from utils.ai_tracker import log_gemini_usage
 
 
 class FacultyAIController:
