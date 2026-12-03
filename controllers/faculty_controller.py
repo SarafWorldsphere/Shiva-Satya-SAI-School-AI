@@ -195,10 +195,54 @@ class FacultyAIController:
         date_of_commencement: str = "Not specified",
         expected_completion: str = "Not specified",
         actual_completion: str = "Not specified",
-        language: str = "English"
-    ):
+        language: str = "English",
+        chapter_id: Optional[int] = None,
+        plan_id: Optional[int] = None,
+        class_id: Optional[int] = None,
+        subject_id: Optional[int] = None,
+        teacher_id: Optional[str] = None,
+        target_end_date: Optional[str] = None,
+        planned_periods: Optional[int] = None,
+    ) -> dict:
+        from datetime import date, datetime, timedelta
+
+        def _parse_iso_date(val: Optional[str]):
+            if not val or not str(val).strip():
+                return None
+            raw = str(val).strip()[:10]
+            for fmt in ("%Y-%m-%d", "%d-%m-%Y", "%d/%m/%Y"):
+                try:
+                    return datetime.strptime(raw, fmt).date()
+                except ValueError:
+                    continue
+            return None
+
         board_label = syllabus.strip() if syllabus and syllabus.strip() else "CBSE"
         lang_label = language.strip() if language and language.strip() else "English"
+        clean_client = client_name.strip() if client_name and client_name.strip() else "SSS"
+
+        periods_val = planned_periods if planned_periods is not None else no_of_periods
+        periods_str = str(periods_val).strip() if periods_val not in (None, "") else "Not specified"
+        try:
+            periods_int = max(1, int(str(periods_str).strip()))
+        except ValueError:
+            periods_int = 6
+
+        today_date = date.today()
+        start_dt = _parse_iso_date(date_of_commencement) or today_date
+        if start_dt < today_date:
+            start_dt = today_date
+        commencement_str = start_dt.isoformat()
+
+        raw_end = target_end_date if (target_end_date and str(target_end_date).strip()) else expected_completion
+        end_dt = _parse_iso_date(raw_end)
+        min_end_dt = start_dt + timedelta(days=max(1, periods_int))
+        if end_dt is None or end_dt < start_dt:
+            end_dt = min_end_dt
+        completion_str = end_dt.isoformat()
+
+        actual_str = actual_completion.strip() if actual_completion and actual_completion.strip() else "Not specified"
+
         content_block = (
             f'You MUST base your entire lesson plan STRICTLY on the following textbook content:\n"""\n{textbook_content}\n"""'
             if textbook_content and textbook_content.strip()
@@ -217,11 +261,15 @@ You are an expert, highly experienced school teacher following the {board_label}
 CRITICAL INSTRUCTIONS:
 1. Act like a real teacher planning a detailed, practical lesson aligned with {board_label} pedagogical guidelines. NO generic filler. Write exact teaching strategies, specific real-world examples, and precise questions you will ask.
 2. Focus strictly on the single current topic "{topic}". Do not drift into unrelated chapters or untaught topics.
-3. Format the output EXACTLY matching the structure below. Do not add any extra headings, JSON, or markdown code blocks.
+3. Return ONLY valid JSON (no markdown code fences like ```json) with keys:
+   - "lesson_plan": string formatted EXACTLY matching the lesson plan structure below (no extra headings or JSON inside this string).
+   - "sub_topics": list of 4 to 8 clear sub-topic titles for "{topic}" used for daily marking progress tracking.
+   - "suggested_activities": list of up to 10 concrete classroom activity names/descriptions for "{topic}" so teachers can select only the activities they conduct.
 4. NEVER use dollar signs ($) or LaTeX syntax (such as $...$, \\times, \\implies, or \\text{{...}}). Write math expressions in plain text (for example: 10a + b, AB x 3 = CAB, 73 - 37 = 36, ->).
 5. Fill in the bracketed areas with deep, faculty-level detail.
 {lang_instruction}
 
+LESSON PLAN FORMAT FOR "lesson_plan":
 {teacher_name}
 LESSON PLAN
 
@@ -231,10 +279,10 @@ Syllabus / Board: {board_label}
 Class & Section: {grade_level} {section}
 Subject: {subject}
 Chapter/Topic: {topic}
-No. Of Periods: {no_of_periods}
-Date of Commencement: {date_of_commencement}
-Expected date of completion: {expected_completion}
-Actual date of completion: {actual_completion}
+No. Of Periods: {periods_str}
+Date of Commencement: {commencement_str}
+Expected date of completion: {completion_str}
+Actual date of completion: {actual_str}
 
 Learning objectives:
 [Write 3-4 specific, measurable objectives using action verbs aligned with {board_label} standards. E.g., "Students will be able to calculate...", "Students will identify..."]
@@ -264,17 +312,78 @@ Sign. of the Teacher                                        Sign. of the Dean.
 
         db = SessionLocal()
         try:
-            # Log the AI generation usage
-            log_gemini_usage(db, response, client_name, user_email, "Faculty Dashboard", "Generate Lesson Plan")
-
-            # Note: You can add an INSERT statement here to log the lesson plan to your SSS DB
-            # if you need to store it permanently, just like the SGS Node.js version does.
-
+            log_gemini_usage(db, response, clean_client, user_email, "Faculty Dashboard", "Generate Lesson Plan")
         finally:
             db.close()
 
-        raw_material = response.text.replace("```text", "").replace("```", "").strip()
-        return self._strip_latex_dollars(raw_material)
+        raw_text = (response.text or "").strip()
+        cleaned_json = raw_text.replace("```json", "").replace("```", "").strip()
+        start_idx = cleaned_json.find("{")
+        end_idx = cleaned_json.rfind("}")
+
+        lesson_plan_text = ""
+        sub_topics: List[str] = []
+        suggested_activities: List[str] = []
+
+        if start_idx != -1 and end_idx != -1 and end_idx > start_idx:
+            try:
+                parsed = json.loads(cleaned_json[start_idx : end_idx + 1])
+                if isinstance(parsed, dict):
+                    lesson_plan_text = str(parsed.get("lesson_plan") or "").strip()
+                    if isinstance(parsed.get("sub_topics"), list):
+                        sub_topics = [
+                            self._strip_latex_dollars(str(x).strip())
+                            for x in parsed["sub_topics"]
+                            if str(x).strip()
+                        ]
+                    if isinstance(parsed.get("suggested_activities"), list):
+                        suggested_activities = [
+                            self._strip_latex_dollars(str(x).strip())
+                            for x in parsed["suggested_activities"]
+                            if str(x).strip()
+                        ][:10]
+            except Exception:
+                lesson_plan_text = ""
+
+        if not lesson_plan_text:
+            lesson_plan_text = raw_text.replace("```text", "").replace("```", "").strip()
+
+        formatted_plan = self._strip_latex_dollars(lesson_plan_text)
+
+        if not sub_topics:
+            sub_topics = [f"{topic} - Part {i + 1}" for i in range(min(periods_int, 6))]
+        if not suggested_activities:
+            suggested_activities = [
+                f"Guided discussion & concept check on {sub_t}" for sub_t in sub_topics[:10]
+            ]
+
+        plan_data = {
+            "chapter_id": chapter_id,
+            "plan_id": plan_id,
+            "class_id": class_id,
+            "subject_id": subject_id,
+            "teacher_id": teacher_id,
+            "topic": topic,
+            "subject": subject,
+            "grade_level": grade_level,
+            "section": section,
+            "syllabus": board_label,
+            "language": lang_label,
+            "no_of_periods": periods_int,
+            "date_of_commencement": commencement_str,
+            "expected_completion": completion_str,
+            "actual_completion": actual_str,
+            "sub_topics": sub_topics,
+            "suggested_activities": suggested_activities,
+            "lesson_plan_text": formatted_plan,
+        }
+
+        return {
+            "lesson_plan": formatted_plan,
+            "sub_topics": sub_topics,
+            "suggested_activities": suggested_activities,
+            "plan_data": plan_data,
+        }
 
     # --- ACADEMIC SUBJECT PLANNER (CLASS 1 TO 12 - 4 EXAM MILESTONE GRID) ---
 

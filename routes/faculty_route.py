@@ -33,11 +33,19 @@ class MaterialRequest(BaseModel):
     designation: str = "Teacher"
     section: str = "Not specified"
     subject: str = "Not specified"
-    no_of_periods: str = "Not specified"
+    no_of_periods: Union[int, str] = "Not specified"
     date_of_commencement: str = "Not specified"
     expected_completion: str = "Not specified"
     actual_completion: str = "Not specified"
     language: str = "English"        # e.g., "English", "Telugu", "Hindi"
+    # Syllabus Planner & Daily Marking alignment fields
+    chapter_id: Optional[int] = None
+    plan_id: Optional[int] = None
+    class_id: Optional[int] = None
+    subject_id: Optional[int] = None
+    teacher_id: Optional[str] = None
+    target_end_date: Optional[str] = None
+    planned_periods: Optional[int] = None
 
 class QuestionPaperRequest(BaseModel):
     topics: List[str] = []           # Covered topics list e.g. ["A Square and A Cube", ...]
@@ -159,10 +167,10 @@ async def audio_translator(
 @router.post("/generate-material")
 def generate_material(req: MaterialRequest):
     try:
-        material_str = faculty_controller.generate_teaching_material(
-            topic=req.topic, 
-            grade_level=req.grade_level, 
-            user_email=req.user_email, 
+        result = faculty_controller.generate_teaching_material(
+            topic=req.topic,
+            grade_level=req.grade_level,
+            user_email=req.user_email,
             client_name=req.client_name,
             syllabus=req.syllabus,
             textbook_content=req.textbook_content,
@@ -170,13 +178,28 @@ def generate_material(req: MaterialRequest):
             designation=req.designation,
             section=req.section,
             subject=req.subject,
-            no_of_periods=req.no_of_periods,
+            no_of_periods=str(req.no_of_periods),
             date_of_commencement=req.date_of_commencement,
             expected_completion=req.expected_completion,
             actual_completion=req.actual_completion,
-            language=req.language
+            language=req.language,
+            chapter_id=req.chapter_id,
+            plan_id=req.plan_id,
+            class_id=req.class_id,
+            subject_id=req.subject_id,
+            teacher_id=req.teacher_id,
+            target_end_date=req.target_end_date,
+            planned_periods=req.planned_periods,
         )
-        return {"status": "success", "teaching_material": material_str}
+        if isinstance(result, dict):
+            return {
+                "status": "success",
+                "teaching_material": result.get("lesson_plan", ""),
+                "sub_topics": result.get("sub_topics", []),
+                "suggested_activities": result.get("suggested_activities", []),
+                "plan_data": result.get("plan_data", {}),
+            }
+        return {"status": "success", "teaching_material": result}
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 
