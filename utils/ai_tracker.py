@@ -1,3 +1,4 @@
+import uuid
 from datetime import datetime, timezone
 from typing import Optional
 from sqlalchemy import text
@@ -27,6 +28,15 @@ def _get_ai_usage_log_model_attrs() -> set[str]:
             "created_at",
         }
     return _MODEL_ATTRS_CACHE
+
+
+def _parse_uuid_or_str(val: Optional[str]):
+    if not val:
+        return None
+    try:
+        return uuid.UUID(str(val).strip())
+    except (ValueError, TypeError, AttributeError):
+        return str(val).strip()
 
 
 def _resolve_tenant_id(db: Session, client_name: str, user_email: str) -> Optional[str]:
@@ -133,7 +143,7 @@ def log_gemini_usage(
             "created_at": now_utc,
         }
         if resolved_tid:
-            raw_kwargs["tenant_id"] = str(resolved_tid)
+            raw_kwargs["tenant_id"] = _parse_uuid_or_str(resolved_tid)
         if model_used:
             raw_kwargs["model_name"] = model_used
         if user_role:

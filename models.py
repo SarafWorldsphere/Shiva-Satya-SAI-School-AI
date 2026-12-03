@@ -1,5 +1,7 @@
+import uuid
 from datetime import datetime, timezone
 from sqlalchemy import BigInteger, Column, DateTime, Integer, String
+from sqlalchemy.dialects.postgresql import UUID
 from config.database import Base
 
 
@@ -8,8 +10,8 @@ class AIUsageLog(Base):
 
     ai_usage_id = Column(BigInteger, primary_key=True, index=True)
 
-    # Optional multi-tenant column if present on ai_usage_logs (match DB type, e.g. String or UUID)
-    tenant_id = Column(String, nullable=True, index=True)
+    # Match PostgreSQL uuid column type
+    tenant_id = Column(UUID(as_uuid=False), nullable=True, index=True)
 
     # 1. Client & User Identification
     client_name = Column(String, index=True)  # e.g., 'SSS', 'SGS', 'Demo'
