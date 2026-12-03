@@ -8,6 +8,9 @@ class AIUsageLog(Base):
 
     ai_usage_id = Column(BigInteger, primary_key=True, index=True)
 
+    # Optional multi-tenant column if present on ai_usage_logs (match DB type, e.g. String or UUID)
+    tenant_id = Column(String, nullable=True, index=True)
+
     # 1. Client & User Identification
     client_name = Column(String, index=True)  # e.g., 'SSS', 'SGS', 'Demo'
     user_email = Column(String, index=True)   # Email of the Student/Faculty/HM/Admin/Parent
