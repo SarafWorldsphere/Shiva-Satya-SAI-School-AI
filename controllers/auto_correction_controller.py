@@ -468,3 +468,56 @@ class AutoCorrectionController:
                     summary["score_difference"] = round(exact_ai_sum - calc_teacher_sum, 2)
 
         return parsed_result
+
+    def identify_bundle_pages(
+        self,
+        bundle_file: Tuple[bytes, str],
+        user_email: str,
+        client_name: str = "SSS",
+    ) -> dict:
+        """
+        Say, page by page, whose paper each page of a whole-class scan is.
+
+        A class is scanned as one PDF: student 1's pages, then student 2's, and
+        so on. Grading needs one student at a time, so this only reads the
+        name / roll number written on each page and whether the page starts a
+        new paper. No marking happens here; the caller cuts the PDF at each new
+        paper and sends every part to evaluate_answer_sheet as before.
+        """
+        bundle_bytes, bundle_mime = bundle_file
+        part = self._validate_file(bundle_bytes, bundle_mime, label="Class answer sheets")
+
+        prompt = """
+        This PDF holds the answer sheets of several students of one class,
+        scanned one after another. Each student's paper may be one or more pages.
+
+        For EVERY page, in order, report:
+        - page: the page number in this PDF, starting at 1
+        - roll_no: the roll number written on that page, as written, or null if none is written
+        - name: the student name written on that page, or null if none is written
+        - starts_new_paper: true if this page is the first page of a student's paper
+          (it has a name / roll number header, or a cover sheet, or the answers restart at question 1);
+          false if it continues the previous student's paper.
+
+        Page 1 always starts a new paper. Do not grade anything.
+        Return ONLY JSON in this shape, one entry per page:
+        {"pages": [{"page": 1, "roll_no": "1", "name": "...", "starts_new_paper": true}]}
+        """
+
+        response = client.models.generate_content(
+            model=model_name,
+            contents=[part, prompt],
+        )
+
+        db = SessionLocal()
+        try:
+            log_gemini_usage(db, response, client_name, user_email, "Faculty Dashboard", "Split Class Answer Sheets")
+        finally:
+            db.close()
+
+        parsed = json.loads(self._clean_json_response(response.text))
+        pages = parsed.get("pages") if isinstance(parsed, dict) else None
+        if not isinstance(pages, list):
+            raise ValueError("Could not read the pages of the class answer sheets.")
+        return {"pages": pages}
+
