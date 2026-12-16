@@ -280,6 +280,26 @@ async def scan_and_evaluate_answer_sheet(
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 
+@router.post("/auto-correct/identify-pages")
+async def identify_class_bundle_pages(
+    bundle: UploadFile = File(..., description="One PDF with the whole class's answer sheets, one student after another"),
+    user_email: str = Form(...),
+    client_name: str = Form("SSS"),
+):
+    """Whose paper each page is, so the caller can cut the PDF into one paper per student."""
+    try:
+        bundle_bytes = await bundle.read()
+        result = auto_correction_controller.identify_bundle_pages(
+            bundle_file=(bundle_bytes, bundle.content_type or "application/pdf"),
+            user_email=user_email,
+            client_name=client_name,
+        )
+        return {"status": "success", **result}
+    except ValueError as ve:
+        raise HTTPException(status_code=400, detail=str(ve))
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
 @router.post("/alerts")
 def generate_alert(req: AlertRequest):
     try:
